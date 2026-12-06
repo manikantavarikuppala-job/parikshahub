@@ -6,12 +6,12 @@ import { currentTraceId, logger, withTrace } from '../logger';
 import { errorHandler, notFound } from './errors';
 
 /** Express app with the pieces every service needs: JSON body, trace ID, health check. */
-export function createApp(opts: { clock?: SystemClock; jsonLimit?: string; rawBodyPrefix?: string } = {}): Express {
+export function createApp(opts: { clock?: SystemClock; jsonLimit?: string; rawBodyPrefix?: string; rawBodyLimit?: string } = {}): Express {
   const app = express();
   app.disable('x-powered-by');
   // Signed webhooks are verified against the exact bytes received, so those paths keep the raw body
   // (re-serialising parsed JSON can change key order and break the signature).
-  if (opts.rawBodyPrefix) app.use(opts.rawBodyPrefix, express.raw({ type: '*/*', limit: '100kb' }));
+  if (opts.rawBodyPrefix) app.use(opts.rawBodyPrefix, express.raw({ type: '*/*', limit: opts.rawBodyLimit ?? '100kb' }));
   app.use(express.json({ limit: opts.jsonLimit ?? '100kb' }));
 
   // Continue the caller's trace, or start a new one; echo it back so clients can report it.

@@ -21,7 +21,7 @@ const proxy = new UpstreamProxy({
 
 // Bodies stay raw bytes (rawBodyPrefix '/api'), so signed webhooks reach services unchanged.
 // No clock passed: the public gateway must never expose the test clock endpoint.
-const app = createApp({ rawBodyPrefix: '/api' });
+const app = createApp({ rawBodyPrefix: '/api', rawBodyLimit: '5mb' }); // photos and sheet images pass through
 app.use(gatewayRoutes({
   proxy,
   auth: new Authenticator(redis, clock, config.jwtSecret),
