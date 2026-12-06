@@ -13,16 +13,27 @@ export class AuthController {
   registerStart = async (req: Request, res: Response) => {
     const { phone, email } = registerStartSchema.parse(req.body);
     await this.auth.registerStart(phone, email);
-    res.status(202).json({ sent: true });
+    res.status(202).json({ sent: true, ...(await this.demoCodes({ phone, email }, 'REGISTER')) });
   };
+
+  /**
+   * Demo environments only (the test sink exists only with test controls on): SMS and email are
+   * simulated, so the codes are returned to let anyone try the portal. Never present in production.
+   */
+  private async demoCodes(destinations: Record<string, string>, purpose: string) {
+    if (!this.testSink) return {};
+    const entries = await Promise.all(Object.entries(destinations).map(async ([k, d]) => [k, await this.testSink!.read(d, purpose)]));
+    return { demoCodes: Object.fromEntries(entries) };
+  }
 
   registerVerify = async (req: Request, res: Response) => {
     res.status(201).json({ identity: await this.auth.registerVerify(registerVerifySchema.parse(req.body)) });
   };
 
   loginStart = async (req: Request, res: Response) => {
-    await this.auth.loginStart(loginStartSchema.parse(req.body).phone);
-    res.status(202).json({ sent: true });
+    const { phone } = loginStartSchema.parse(req.body);
+    await this.auth.loginStart(phone);
+    res.status(202).json({ sent: true, ...(await this.demoCodes({ phone }, 'LOGIN')) });
   };
 
   loginVerify = async (req: Request, res: Response) => {

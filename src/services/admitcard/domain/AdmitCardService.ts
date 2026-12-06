@@ -107,7 +107,7 @@ export class AdmitCardService {
       seatNo: seat.seatNo,
       scribeSeatNo: seat.scribeSeatNo,
       photo,
-      verifyUrl: `${this.verifyBaseUrl}/api/verify/${card.verifyToken}`,
+      verifyUrl: `${this.verifyBaseUrl}/?verify=${card.verifyToken}`, // opens the portal's verify page
     });
     const key = `cards/${card.applicationId}/v${card.version}.pdf`;
     await this.files.put(key, pdf, 'application/pdf');

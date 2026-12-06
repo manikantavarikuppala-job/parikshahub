@@ -24,6 +24,7 @@ the payment gateway simulator. Demo exam centres (450 centres in 30 districts) a
 
 | What | Where |
 |---|---|
+| Web portal (candidate, results and QR verify, admin) | http://localhost:8080 |
 | Public API (the only public entry point) | http://localhost:8080/api |
 | Payment checkout simulator | http://localhost:4100 |
 | RabbitMQ management UI | http://localhost:15672 (ph / ph) |
@@ -36,7 +37,7 @@ the payment gateway simulator. Demo exam centres (450 centres in 30 districts) a
 | Admin | `POST /api/auth/staff/login` `{"username":"admin","password":"Demo@12345"}` |
 | Scanning hub | `hub1` / `Demo@12345` |
 | Department | `dept1` / `Demo@12345` |
-| Candidate | register with phone + email OTPs: `POST /api/auth/register/start`, then `/api/auth/register/verify`. In this demo environment the codes are not sent anywhere; read them from Redis: `docker compose exec redis redis-cli GET test:otp:REGISTER:<phone or email>` |
+| Candidate | register in the portal (or `POST /api/auth/register/start`, then `/api/auth/register/verify`). SMS and email are simulated, so in this demo environment the start response also returns the codes (`demoCodes`) and the portal fills them in. This never happens with `NODE_ENV=production`. |
 
 Every login returns a bearer token: `Authorization: Bearer <token>`.
 
@@ -53,7 +54,7 @@ curl -s localhost:8080/api/allocation/demand -H "Authorization: Bearer $TOKEN"
 docker compose run --rm tools npx vitest run
 
 # Scenario runner: drives the running system, injects faults, audits every invariant in the databases
-docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 4 7 10 --seed demo --size 2000
+docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 7 10 11 12 --seed demo --size 2000
 ```
 
 The runner prints PASS/FAIL per check and exits non-zero on any failure. The same `--seed` gives the
@@ -64,10 +65,12 @@ scores) and must only be pointed at a test environment.**
 |---|---|---|
 | 1 | gateway timeout, success callback twice (second one 5 s late, new event id), callback that says "failed" although money was taken | one PAID order, money taken once (simulator ledger), one confirmation event; reconciler corrects the lying callback |
 | 2 | second commit while/after running | demand vs capacity, no overfilled centre-shift, one seat per candidate, accessibility on ground floor, identical result on re-run (hashes) |
+| 3 | a centre is cancelled after admit cards went out | nobody left in it, everyone else's seat identical, capacity and accessibility kept, only moved candidates get new cards, old QR codes REVOKED |
 | 4 | SIGKILL of the admit card worker mid-run | every seat has a READY card, one current card per candidate, nothing dead-lettered |
 | 7 | upload drops after 120 sheets and resumes, a batch uploaded twice, unreadable and corrupt images | one row per sheet, every batch complete, duplicates stored nothing, unreadable/corrupt sheets go to people, corrupt ones dead-lettered |
 | 10 | revised key: 3 answers changed, 1 question dropped | every affected sheet re-scored once, other shifts untouched, normalisation recomputed and traceable, candidate explanation adds up |
-| 12 | scoring service and worker killed before the publication minute | merit ranks 1..N in tie-break order, nothing visible before the minute, everything visible at it while scoring is down, wrong DOB looks like "not found", no double publication |
+| 11 | SIGKILL of the scoring worker in the middle of re-scoring a shift | resumed from the checkpoint, every sheet processed exactly once, none skipped |
+| 12 | scoring service and worker stopped before the publication minute | merit ranks 1..N in tie-break order, nothing visible before the minute, everything visible at it while scoring is down, wrong DOB looks like "not found", no double publication |
 
 Load test for result lookups (after scenario 12 has published results):
 
@@ -106,6 +109,7 @@ with `docker compose kill` counts as stopped on purpose, so start it again with 
 ## Project layout
 
 ```
+web/                  React + Vite portal (built into the image, served by the gateway)
 src/
   gateway/            public entry point: auth, roles, rate limits, circuit breakers, routing
   services/

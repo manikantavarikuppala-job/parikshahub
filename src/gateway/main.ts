@@ -1,4 +1,7 @@
 // API gateway: the only service reachable from the internet.
+import express from 'express';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { Redis } from 'ioredis';
 import { SystemClock } from '../shared/clock';
 import { config, serviceUrl } from '../shared/config';
@@ -29,6 +32,12 @@ app.use(gatewayRoutes({
   limiter: new RateLimiter(redis),
   authController: new AuthController(proxy, clock, config.jwtSecret),
 }));
+// The web portal (built React app), when present: static files, and index.html for any other page.
+const webDist = path.join(__dirname, '..', '..', 'web', 'dist');
+if (existsSync(webDist)) {
+  app.use(express.static(webDist));
+  app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
+}
 finishApp(app);
 listen(app, config.port, async () => {
   redis.disconnect();

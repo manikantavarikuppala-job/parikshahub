@@ -45,6 +45,7 @@ From the "what we heard" notes and last year's failures:
 | **Result day: one IP, many people** (colleges, cyber cafés behind one address) vs per-IP rate limits. | Public lookups are limited per IP (30/min) to stop scraping; result day needs that limit raised or keyed differently (see operations). |
 | **Payment after the registration window closes.** | Allowed for forms submitted before the window closed (the window controls submission, not payment). |
 | **Photo after confirmation.** | Allowed; it supersedes the current admit card and queues the new one on the urgent lane. |
+| **Centre cancelled: "don't disturb others" vs district preference.** | Only that centre's candidates move. Each keeps the exam time and district if any seat allows (same district and shift, then same district other shift), then their preferred districts, then any district. Existing seats are never renumbered: new seats come after the highest number used in each room. |
 
 ## 4. Architecture
 
@@ -201,7 +202,7 @@ every service with a different entry command.
 |---|---|---|---|
 | 1 | Duplicate/late payment callbacks | **Pass** | scenario runner (+ lying "failed" callback variant) |
 | 2 | Allocate everyone, deterministic | **Pass** | scenario runner, property tests |
-| 3 | Centre cancelled | Not built | admit card side handles a changed seat (reissue on urgent lane); allocation-side move not built |
+| 3 | Centre cancelled | **Pass** (notification part not built) | scenario runner: only that centre's candidates move (same district and shift first), everyone else's seat identical, cards reissued, old QR REVOKED; property test for the re-seating |
 | 4 | Card worker killed mid-run | **Pass** | scenario runner (SIGKILL) |
 | 5 | Photo updated after card | **Works** | end-to-end test script (old QR REVOKED, v2 READY); not in the runner |
 | 6 | Downloads during generation | Partial | status endpoint (QUEUED/READY); no load test yet |
@@ -209,7 +210,7 @@ every service with a different entry command.
 | 8 | Unreadable sheets to people | **Works** | runner scenarios 7 and 10 (review queue, manual resolution, normalisation waits) |
 | 9 | Objections and refunds | Not built | payment service already supports OBJECTION_FEE and idempotent refunds |
 | 10 | Revised key | **Pass** | scenario runner |
-| 11 | Scoring worker crashes mid re-score | Designed, not runner-tested | checkpointed chunks + unique scores |
+| 11 | Scoring worker crashes mid re-score | **Pass** | scenario runner: worker killed after 500 of 2,181 sheets; resumed from the checkpoint, every sheet processed exactly once |
 | 12 | Results at the exact minute, survive scoring outage | **Pass** | scenario runner (scoring + worker stopped before the minute) and load test (~3,950 lookups/s on one container, p99 47 ms) |
 | 13 | 9 lakh SMS with drops, fallback channel | Not built | |
 | 14 | Corrected revision to departments | Not built | |
@@ -226,16 +227,19 @@ every service with a different entry command.
   normalisation, including the SD = 0 and rounding cases.
 - **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
   faults (simulator switches, SIGKILL or stop through the Docker socket, broken/duplicate uploads,
-  corrupt images) and audits invariants directly in each service's database. 47 checks across
-  scenarios 1, 2, 4, 7, 10 and 12 pass with `--seed demo`.
+  corrupt images) and audits invariants directly in each service's database. Scenarios 1, 2, 3, 4, 7,
+  10, 11 and 12 (58 checks) pass with `--seed demo`.
 - **Load test** (`src/loadtest/results.ts`): closed-loop virtual users against result lookups; reports
   throughput, status counts and p50/p95/p99 latency. Numbers are in [operations.md](operations.md).
 
 ## 9. Known bugs, gaps and trade-offs
 
-- Not built: notifications (SMS/WhatsApp), department webhooks, objections, centre cancellation in
-  allocation, attendance, event v2 consumer, merit list rebuild (scenarios 3, 9, 13-15, 18). No React
-  frontend yet: the API is the interface.
+- Not built: notifications (SMS/WhatsApp, including telling candidates moved by a centre cancellation),
+  department webhooks, objections, attendance, event v2 consumer, merit list rebuild (scenarios 9, 13-15,
+  18).
+- The web portal (React + Vite) is deliberately thin: it exists to try the flows, not as a product UI.
+- Demo mode returns OTPs in the API response because SMS/email are simulated; production builds
+  (`NODE_ENV=production`) have no test sink, so the codes never leave the server.
 - Admit card downloads go through the service; production should hand out pre-signed URLs (see
   operations).
 - An allocation can be committed once; incremental allocation for late confirmations is designed
