@@ -66,11 +66,15 @@ export class PaymentRepository {
     return tx.refund.update({ where: { id: refundId }, data: { providerRef, doneAt } });
   }
 
-  /** Orders still CREATED after `before` with a provider order: the callback may have been lost. */
-  staleCreated(before: Date, limit: number): Promise<PaymentOrder[]> {
+  /**
+   * Orders whose outcome we don't trust yet: still CREATED (callback lost or late) or FAILED (a callback
+   * may say "failed" while the money was actually taken). Only recent ones (since `since`), older than
+   * `before` so normal callbacks get a chance first. Oldest first, at most `limit`.
+   */
+  unsettled(before: Date, since: Date, limit: number): Promise<PaymentOrder[]> {
     return this.db.paymentOrder.findMany({
-      where: { status: 'CREATED', createdAt: { lt: before }, providerOrderId: { not: null } },
-      orderBy: { createdAt: 'asc' },
+      where: { status: { in: ['CREATED', 'FAILED'] }, createdAt: { lt: before, gt: since }, providerOrderId: { not: null } },
+      orderBy: { updatedAt: 'asc' },
       take: limit,
     });
   }

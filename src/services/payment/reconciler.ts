@@ -5,7 +5,8 @@ import type { PaymentService } from './service';
 
 /**
  * Background safety net. Callbacks can be lost, late or wrong, so every few seconds:
- *  - orders still CREATED after `staleAfterMs`: ask the provider (status query is the source of truth)
+ *  - orders still CREATED, or FAILED in the last 24h, after `staleAfterMs`: ask the provider (its status
+ *    query is the source of truth; a lying "failed" callback is corrected to PAID here)
  *  - refunds not done yet: (re)try them with their fixed idempotency key
  * Work per tick is capped at `batch` items, so memory and provider load stay bounded.
  */
@@ -40,7 +41,7 @@ export class Reconciler {
   async runOnce(): Promise<void> {
     const now = this.clock.now();
     const [stale, refunds] = await Promise.all([
-      this.repo.staleCreated(new Date(now.getTime() - this.staleAfterMs), this.batch),
+      this.repo.unsettled(new Date(now.getTime() - this.staleAfterMs), new Date(now.getTime() - 24 * 3_600_000), this.batch),
       this.repo.pendingRefunds(this.batch),
     ]);
     // Each item is independent, so run them in parallel; one failure doesn't stop the others.

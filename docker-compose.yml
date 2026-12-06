@@ -74,7 +74,19 @@ services:
     environment: { <<: *app-env, SERVICE_NAME: admitcard }
     command: ["sh", "-c", "npx prisma migrate deploy --config prisma/admitcard.config.ts && exec node --import tsx src/services/admitcard/main.ts"]
 
+  scoring:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: scoring }
+    command: ["sh", "-c", "npx prisma migrate deploy --config prisma/scoring.config.ts && exec node --import tsx src/services/scoring/main.ts"]
+
   # ---------- workers ----------
+  scoring-worker:
+    <<: *worker
+    environment: { <<: *app-env, SERVICE_NAME: scoring-worker }
+    command: ["node", "--import", "tsx", "src/services/scoring/worker.ts"]
+    depends_on:
+      scoring: { condition: service_healthy }
+
   admitcard-worker:
     <<: *worker
     environment: { <<: *app-env, SERVICE_NAME: admitcard-worker }
@@ -96,6 +108,17 @@ services:
     command: ["node", "--import", "tsx", "src/simulators/paymentGateway/main.ts"]
     ports: ["4100:3000"] # the candidate's browser opens the checkout page
     depends_on: {}
+
+  # One-off tools on the internal network (not started by "up"):
+  #   docker compose run --rm tools node --import tsx src/simulators/scanningHub/main.ts --limit 500
+  tools:
+    <<: *worker
+    restart: "no"
+    profiles: ["tools"]
+    environment: { <<: *app-env, SERVICE_NAME: tools, GATEWAY_URL: http://gateway:3000 }
+    command: ["node", "--version"]
+    depends_on:
+      gateway: { condition: service_healthy }
 
   # ---------- infrastructure ----------
   postgres:

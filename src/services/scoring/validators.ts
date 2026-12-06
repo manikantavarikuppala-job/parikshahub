@@ -1,0 +1,26 @@
+import { z } from 'zod';
+import { QUESTIONS } from './domain/sheetImage';
+
+const option = z.enum(['A', 'B', 'C', 'D']);
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'Use letters, digits, - or _');
+
+export const batchCreateSchema = z.object({ batchId: id, expected: z.number().int().min(1).max(100_000) });
+export const batchParamsSchema = z.object({ batchId: id });
+export const sheetParamsSchema = z.object({ batchId: id, sheetId: id });
+
+export const keySchema = z.object({
+  shift: z.number().int().min(1).max(3),
+  answers: z.array(z.array(option).min(1).max(4)).length(QUESTIONS),
+  dropped: z.array(z.number().int().min(1).max(QUESTIONS)).default([]),
+  note: z.string().min(1).max(300),
+});
+
+export const reviewSchema = z.object({
+  applicationId: z.string().min(1),
+  shift: z.number().int().min(1).max(3),
+  responses: z.array(option.nullable()).length(QUESTIONS),
+});
+
+export const sheetIdSchema = z.object({ sheetId: id });
+export const applicationIdSchema = z.object({ applicationId: z.string().min(1) });
+export const limitSchema = z.object({ limit: z.coerce.number().int().min(1).max(10_000).default(100) });

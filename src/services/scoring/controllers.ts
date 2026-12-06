@@ -1,0 +1,68 @@
+import type { Request, Response } from 'express';
+import { callerOf } from '../../shared/http/internalAuth';
+import type { ScanningService } from './domain/ScanningService';
+import type { ScoringService } from './domain/ScoringService';
+import {
+  applicationIdSchema, batchCreateSchema, batchParamsSchema, keySchema, limitSchema, reviewSchema, sheetIdSchema, sheetParamsSchema,
+} from './validators';
+
+/** Scanning hubs: batches and sheet uploads. */
+export class ScanningController {
+  constructor(private readonly scanning: ScanningService) {}
+
+  createBatch = async (req: Request, res: Response) => {
+    const { batchId, expected } = batchCreateSchema.parse(req.body);
+    res.status(201).json(await this.scanning.createBatch(batchId, callerOf(res).userId, expected));
+  };
+
+  batchStatus = async (req: Request, res: Response) => {
+    res.json(await this.scanning.batchStatus(batchParamsSchema.parse(req.params).batchId));
+  };
+
+  upload = async (req: Request, res: Response) => {
+    const { batchId, sheetId } = sheetParamsSchema.parse(req.params);
+    const image = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const outcome = await this.scanning.upload(batchId, sheetId, image);
+    res.status(outcome === 'STORED' ? 201 : 200).json({ sheetId, outcome });
+  };
+}
+
+/** Answer keys, review queue, normalisation and results. */
+export class ScoringController {
+  constructor(private readonly scoring: ScoringService) {}
+
+  publishKey = async (req: Request, res: Response) => {
+    const { shift, answers, dropped, note } = keySchema.parse(req.body);
+    const key = await this.scoring.publishKey(shift, answers, dropped, note);
+    res.status(201).json({ keyId: key.id, shift: key.shift, version: key.version });
+  };
+
+  reviewQueue = async (req: Request, res: Response) => {
+    res.json(await this.scoring.reviewQueue(limitSchema.parse(req.query).limit));
+  };
+
+  resolveReview = async (req: Request, res: Response) => {
+    await this.scoring.resolveReview(sheetIdSchema.parse(req.params).sheetId, reviewSchema.parse(req.body));
+    res.json({ resolved: true });
+  };
+
+  normalise = async (_req: Request, res: Response) => {
+    res.json(await this.scoring.normaliseAll());
+  };
+
+  status = async (_req: Request, res: Response) => {
+    res.json(await this.scoring.status());
+  };
+
+  explanation = async (req: Request, res: Response) => {
+    res.json(await this.scoring.explanation(applicationIdSchema.parse(req.params).applicationId));
+  };
+
+  myScores = async (_req: Request, res: Response) => {
+    res.json(await this.scoring.myScores(callerOf(res).userId));
+  };
+
+  roster = async (req: Request, res: Response) => {
+    res.json(await this.scoring.roster(limitSchema.parse(req.query).limit));
+  };
+}
