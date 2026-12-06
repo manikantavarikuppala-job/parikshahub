@@ -1,0 +1,50 @@
+# One command starts everything: docker compose up --build
+name: parikshahub
+
+x-pg: &pg postgres://ph:ph@postgres:5432
+
+services:
+  # ---------- infrastructure ----------
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ph
+      POSTGRES_PASSWORD: ph
+      POSTGRES_DB: ph
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ph"]
+      interval: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    ports: ["5672:5672", "15672:15672"]   # 15672 = web UI (guest / guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 30
+
+  # S3-compatible object store (MinIO no longer publishes free images; RustFS speaks the same S3 API)
+  objectstore:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: ph-access
+      RUSTFS_SECRET_KEY: ph-secret-key
+    ports: ["9000:9000", "9001:9001"]   # 9001 = web console
+    volumes: [objdata:/data]
+
+volumes:
+  pgdata:
+  objdata:
