@@ -10,6 +10,7 @@ import { scenario1 } from './s01-payment';
 import { scenario2 } from './s02-allocation';
 import { scenario3 } from './s03-centre-cancel';
 import { scenario4 } from './s04-admitcards';
+import { scenario5 } from './s05-photo-reissue';
 import { scenario7 } from './s07-upload';
 import { scenario10 } from './s10-revised-key';
 import { scenario11 } from './s11-rescore-crash';
@@ -20,6 +21,7 @@ const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => 
   2: { title: 'Allocation: no overfill, accessibility, deterministic', run: scenario2 },
   3: { title: 'Centre cancelled: move only its candidates, reissue cards', run: scenario3 },
   4: { title: 'Admit cards: worker killed mid-run', run: scenario4 },
+  5: { title: 'Photo updated during the bulk run: urgent reissue', run: scenario5 },
   7: { title: 'Scanning: broken upload resumes, duplicate batch', run: scenario7 },
   10: { title: 'Revised key: re-score, re-normalise, explain', run: scenario10 },
   11: { title: 'Re-scoring: scoring worker crashes mid-run', run: scenario11 },

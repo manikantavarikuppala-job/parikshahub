@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
 import { config, databaseUrl } from '../shared/config';
+import { RabbitBus } from '../shared/messaging/rabbit';
+import { S3Storage } from '../shared/storage/s3';
 
 // Everything a scenario needs to drive the running system and audit it afterwards.
 // Actions go through the public gateway like real users; invariant checks read the databases
@@ -26,6 +29,8 @@ export class ScenarioContext {
   readonly redis = new Redis(config.redisUrl);
   private readonly pools = new Map<Db, Pool>();
   private readonly tokens = new Map<string, string>();
+  private bus?: RabbitBus;
+  private storage?: S3Storage;
   scenario = '';
 
   constructor(readonly seed: string, readonly size: number) {}
@@ -107,6 +112,23 @@ export class ScenarioContext {
     await fetch(url, { method: 'DELETE', headers: { authorization: `Basic ${auth}` } });
   }
 
+  /** Publishes an event as a service's outbox relay would (for data the runner seeded directly). */
+  async publish(type: string, payload: unknown): Promise<void> {
+    if (!this.bus) {
+      this.bus = new RabbitBus();
+      await this.bus.connect();
+    }
+    await this.bus.publish({ messageId: randomUUID(), type, payload });
+  }
+
+  async putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+    if (!this.storage) {
+      this.storage = new S3Storage();
+      await this.storage.init();
+    }
+    await this.storage.put(key, body, contentType);
+  }
+
   /** Polls until `done()` is true. Throws with the label after the timeout. */
   async waitFor(label: string, done: () => Promise<boolean>, timeoutMs = 120_000, everyMs = 500): Promise<void> {
     const end = Date.now() + timeoutMs;
@@ -118,6 +140,7 @@ export class ScenarioContext {
   }
 
   async close(): Promise<void> {
+    await this.bus?.close();
     this.redis.disconnect();
     await Promise.all([...this.pools.values()].map((p) => p.end()));
   }

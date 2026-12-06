@@ -54,7 +54,7 @@ curl -s localhost:8080/api/allocation/demand -H "Authorization: Bearer $TOKEN"
 docker compose run --rm tools npx vitest run
 
 # Scenario runner: drives the running system, injects faults, audits every invariant in the databases
-docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 7 10 11 12 --seed demo --size 2000
+docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 10 11 12 --seed demo --size 2000
 ```
 
 The runner prints PASS/FAIL per check and exits non-zero on any failure. The same `--seed` gives the
@@ -67,6 +67,7 @@ scores) and must only be pointed at a test environment.**
 | 2 | second commit while/after running | demand vs capacity, no overfilled centre-shift, one seat per candidate, accessibility on ground floor, identical result on re-run (hashes) |
 | 3 | a centre is cancelled after admit cards went out | nobody left in it, everyone else's seat identical, capacity and accessibility kept, only moved candidates get new cards, old QR codes REVOKED |
 | 4 | SIGKILL of the admit card worker mid-run | every seat has a READY card, one current card per candidate, nothing dead-lettered |
+| 5 | a photo update arrives while the bulk card run is far from done | the reissued card is READY while bulk cards are still queued, old card superseded, nobody else regenerated |
 | 7 | upload drops after 120 sheets and resumes, a batch uploaded twice, unreadable and corrupt images | one row per sheet, every batch complete, duplicates stored nothing, unreadable/corrupt sheets go to people, corrupt ones dead-lettered |
 | 10 | revised key: 3 answers changed, 1 question dropped | every affected sheet re-scored once, other shifts untouched, normalisation recomputed and traceable, candidate explanation adds up |
 | 11 | SIGKILL of the scoring worker in the middle of re-scoring a shift | resumed from the checkpoint, every sheet processed exactly once, none skipped |

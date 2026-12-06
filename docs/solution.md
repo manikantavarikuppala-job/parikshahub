@@ -204,7 +204,7 @@ every service with a different entry command.
 | 2 | Allocate everyone, deterministic | **Pass** | scenario runner, property tests |
 | 3 | Centre cancelled | **Pass** (notification part not built) | scenario runner: only that centre's candidates move (same district and shift first), everyone else's seat identical, cards reissued, old QR REVOKED; property test for the re-seating |
 | 4 | Card worker killed mid-run | **Pass** | scenario runner (SIGKILL) |
-| 5 | Photo updated after card | **Works** | end-to-end test script (old QR REVOKED, v2 READY); not in the runner |
+| 5 | Photo updated after card | **Pass** | scenario runner: the reissued card was READY while 3,657 bulk cards were still queued; only that candidate regenerated |
 | 6 | Downloads during generation | Partial | status endpoint (QUEUED/READY); no load test yet |
 | 7 | Upload breaks, duplicate batch | **Pass** | scenario runner |
 | 8 | Unreadable sheets to people | **Works** | runner scenarios 7 and 10 (review queue, manual resolution, normalisation waits) |
@@ -227,8 +227,8 @@ every service with a different entry command.
   normalisation, including the SD = 0 and rounding cases.
 - **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
   faults (simulator switches, SIGKILL or stop through the Docker socket, broken/duplicate uploads,
-  corrupt images) and audits invariants directly in each service's database. Scenarios 1, 2, 3, 4, 7,
-  10, 11 and 12 (58 checks) pass with `--seed demo`.
+  corrupt images) and audits invariants directly in each service's database. Scenarios 1, 2, 3, 4, 5,
+  7, 10, 11 and 12 (62 checks) pass with `--seed demo`.
 - **Load test** (`src/loadtest/results.ts`): closed-loop virtual users against result lookups; reports
   throughput, status counts and p50/p95/p99 latency. Numbers are in [operations.md](operations.md).
 
