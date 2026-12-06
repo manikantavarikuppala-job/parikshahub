@@ -110,13 +110,23 @@ services:
     depends_on: {}
 
   # One-off tools on the internal network (not started by "up"):
+  #   docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 4 7 10 --seed demo --size 2000
   #   docker compose run --rm tools node --import tsx src/simulators/scanningHub/main.ts --limit 500
+  # The Docker socket lets the scenario runner kill and restart containers (fault injection).
+  # Test environments only.
   tools:
     <<: *worker
     restart: "no"
     profiles: ["tools"]
-    environment: { <<: *app-env, SERVICE_NAME: tools, GATEWAY_URL: http://gateway:3000 }
-    command: ["node", "--version"]
+    environment:
+      <<: *app-env
+      SERVICE_NAME: tools
+      GATEWAY_URL: http://gateway:3000
+      PAYMENT_SIM_URL: http://payment-sim:3000
+      RABBIT_MGMT_URL: http://ph:ph@rabbitmq:15672
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["node", "--import", "tsx", "src/scenarios/run.ts"]
     depends_on:
       gateway: { condition: service_healthy }
 

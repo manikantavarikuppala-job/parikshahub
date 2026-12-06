@@ -1,0 +1,48 @@
+import { request } from 'node:http';
+
+// Fault injection: kill and start containers through the Docker Engine API on the mounted socket
+// (only the "tools" container gets /var/run/docker.sock, and only for test runs).
+
+const SOCKET = process.env.DOCKER_SOCKET ?? '/var/run/docker.sock';
+const PROJECT = process.env.COMPOSE_PROJECT ?? 'parikshahub';
+
+function docker(method: string, path: string): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const req = request({ socketPath: SOCKET, method, path }, (res) => {
+      let data = '';
+      res.on('data', (c) => (data += c));
+      res.on('end', () => {
+        let body: any = data;
+        try { body = JSON.parse(data); } catch { /* empty body */ }
+        resolve({ status: res.statusCode ?? 0, body });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/** Containers of one compose service (all its replicas), running or not. */
+async function containersOf(service: string): Promise<{ Id: string; State: string }[]> {
+  const filters = encodeURIComponent(JSON.stringify({
+    label: [`com.docker.compose.project=${PROJECT}`, `com.docker.compose.service=${service}`],
+  }));
+  const res = await docker('GET', `/containers/json?all=true&filters=${filters}`);
+  return res.body as { Id: string; State: string }[];
+}
+
+/** SIGKILL every replica of the service: no graceful shutdown, like a crash. */
+export async function killService(service: string): Promise<number> {
+  const list = (await containersOf(service)).filter((c) => c.State === 'running');
+  await Promise.all(list.map((c) => docker('POST', `/containers/${c.Id}/kill?signal=SIGKILL`)));
+  return list.length;
+}
+
+export async function startService(service: string): Promise<void> {
+  const list = await containersOf(service);
+  await Promise.all(list.filter((c) => c.State !== 'running').map((c) => docker('POST', `/containers/${c.Id}/start`)));
+}
+
+export async function runningCount(service: string): Promise<number> {
+  return (await containersOf(service)).filter((c) => c.State === 'running').length;
+}

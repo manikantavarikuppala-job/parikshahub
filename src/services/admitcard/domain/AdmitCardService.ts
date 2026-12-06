@@ -44,7 +44,8 @@ export class AdmitCardService {
       district: e.district, shift: e.shift, seatNo: e.seatNo, scribeSeatNo: e.scribeSeatNo,
     };
     const previous = await this.repo.getSeat(tx, e.applicationId);
-    if (previous && sameSeat(previous, seat)) return; // duplicate event
+    // Same seat again: nothing changed, but still make sure a card exists (ensureCard is idempotent).
+    if (previous && sameSeat(previous, seat)) return this.ensureCard(tx, e.applicationId);
     await this.repo.upsertSeat(tx, seat);
     if (previous) await this.reissue(tx, e.applicationId, 'SEAT_CHANGED');
     else await this.ensureCard(tx, e.applicationId);
