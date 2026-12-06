@@ -66,6 +66,18 @@ components:
         resultHash: { type: [string, 'null'] }
         matches: { type: [boolean, 'null'], description: verify mode only }
         error: { type: [string, 'null'] }
+    Result:
+      type: object
+      properties:
+        applicationId: { type: string }
+        revision: { type: integer }
+        rank: { type: integer }
+        normalised: { type: number }
+        raw: { type: number }
+        shift: { type: integer }
+        history:
+          type: array
+          items: { type: object, properties: { revision: { type: integer }, publishedAt: { type: string, format: date-time }, reason: { type: string }, rank: { type: integer }, normalised: { type: number } } }
   responses:
     Error:
       description: Error
@@ -208,7 +220,25 @@ paths:
         '200': { description: Explanation (same shape as /scores/candidates/{applicationId}) }
         '403': { $ref: '#/components/responses/Error' }
 
+  /results/me:
+    get:
+      summary: My published result with every earlier revision and its reason (candidate)
+      responses:
+        '200': { description: Result, content: { application/json: { schema: { $ref: '#/components/schemas/Result' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+
   # ---------------- public ----------------
+  /results/lookup:
+    get:
+      summary: Result lookup by application id and date of birth (public, from the read model)
+      security: []
+      parameters:
+        - { name: applicationId, in: query, required: true, schema: { type: string } }
+        - { name: dob, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200': { description: Result, content: { application/json: { schema: { $ref: '#/components/schemas/Result' } } } }
+        '403': { description: Not published yet (embargo) }
+        '404': { description: No result for these details (also for a wrong date of birth) }
   /verify/{token}:
     get:
       summary: Verify an admit card QR code (anyone)
@@ -318,6 +348,19 @@ paths:
       summary: Normalise now if safe (admin). Answers WAITING with the reason otherwise.
       responses:
         '200': { description: 'DONE / UNCHANGED / WAITING' }
+  /results/publications:
+    post:
+      summary: Schedule a prepared revision to go live at publishAt (admin). Corrections need a reason.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [revision, publishAt], properties: { revision: { type: integer }, publishAt: { type: string, format: date-time }, reason: { type: string } } } } }
+      responses:
+        '201': { description: Scheduled }
+        '409': { $ref: '#/components/responses/Error' }
+  /results/status:
+    get:
+      summary: Prepared revisions, publication schedule, live revision (admin)
+      responses:
+        '200': { description: Status }
   /scores/status:
     get:
       summary: Sheets by status, running re-scores, latest normalisation (admin)

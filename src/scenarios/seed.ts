@@ -36,12 +36,14 @@ export async function resetExamData(ctx: ScenarioContext): Promise<void> {
     ctx.sql('scoring', 'TRUNCATE exam_candidates, upload_batches, sheets, answer_keys, scores, rescore_runs, normalisation_runs, normalised_scores, outbox'),
   ]);
   const dlqs = Object.keys(await ctx.queueDepths(/\.dlq$/));
-  await Promise.all(dlqs.map((q) => ctx.purgeQueue(q)));
+  const resultKeys = await ctx.redis.keys('results:*'); // results read model (test data only)
+  await Promise.all([...dlqs.map((q) => ctx.purgeQueue(q)), resultKeys.length ? ctx.redis.del(...resultKeys) : undefined]);
 }
 
 export interface SeededCandidate {
   applicationId: string;
   userId: string;
+  dob: string; // YYYY-MM-DD
   districts: number[];
   needsAccessibility: boolean;
   needsScribe: boolean;
@@ -57,9 +59,11 @@ export async function seedCandidates(ctx: ScenarioContext, n: number): Promise<S
     const prefs = new Set<number>();
     while (prefs.size < 3) prefs.add(1 + Math.floor(rand() * 30));
     const r = rand();
+    const born = new Date(Date.UTC(1985, 0, 1) + Math.floor(rand() * 20 * 365) * 86_400_000);
     return {
       applicationId: seededUuid(`${ctx.seed}:app:${i}`),
       userId: seededUuid(`${ctx.seed}:user:${i}`),
+      dob: born.toISOString().slice(0, 10),
       districts: [...prefs],
       needsAccessibility: r < 0.05,
       needsScribe: r < 0.01,
@@ -78,6 +82,10 @@ export async function seedCandidates(ctx: ScenarioContext, n: number): Promise<S
       INSERT INTO candidates (application_id, user_id, name, photo_key, photo_version)
       SELECT id, uid, 'Candidate ' || id, NULL, 0 FROM unnest($1::text[], $2::text[]) AS u(id, uid)`,
     [ids, list.map((c) => c.userId)]),
+    ctx.sql('scoring', `
+      INSERT INTO exam_candidates (application_id, user_id, dob)
+      SELECT id, uid, d::date FROM unnest($1::text[], $2::text[], $3::text[]) AS u(id, uid, d)`,
+    [ids, list.map((c) => c.userId), list.map((c) => c.dob)]),
   ]);
   return list;
 }

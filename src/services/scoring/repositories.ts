@@ -1,5 +1,5 @@
 import type { AnswerKey, NormalisationRun, Prisma, PrismaClient, RescoreRun, Sheet, SheetStatus } from '../../generated/scoring/client';
-import type { NormalisedRow, RawRow } from './domain/normalise';
+import type { RankedRow, RawRow } from './domain/normalise';
 
 export type Tx = Prisma.TransactionClient;
 type Db = Tx | PrismaClient;
@@ -15,8 +15,27 @@ export class ScoringRepository {
   }
 
   // ---------- candidates (from events) ----------
-  async setCandidateUser(tx: Tx, applicationId: string, userId: string): Promise<void> {
-    await tx.examCandidate.upsert({ where: { applicationId }, create: { applicationId, userId }, update: { userId } });
+  async setCandidateUser(tx: Tx, applicationId: string, userId: string, dob: Date | null): Promise<void> {
+    await tx.examCandidate.upsert({ where: { applicationId }, create: { applicationId, userId, dob }, update: { userId, dob } });
+  }
+
+  /** Dates of birth (YYYY-MM-DD) for the merit tie-break. One query for all candidates. */
+  async dobs(): Promise<Map<string, string>> {
+    const rows = await this.db.examCandidate.findMany({ where: { dob: { not: null } }, select: { applicationId: true, dob: true } });
+    return new Map(rows.map((r) => [r.applicationId, r.dob!.toISOString().slice(0, 10)]));
+  }
+
+  /** One page of a normalisation run in merit order (keyset on rank), with what result lookups need. */
+  meritPage(runId: string, afterRank: number, limit: number) {
+    return this.db.$queryRaw<{ application_id: string; user_id: string | null; dob: string | null; shift: number; raw: string; normalised: string; rank: number }[]>`
+      SELECT n.application_id, c.user_id, to_char(c.dob, 'YYYY-MM-DD') AS dob, n.shift, n.raw::text, n.normalised::text, n.rank
+      FROM normalised_scores n LEFT JOIN exam_candidates c ON c.application_id = n.application_id
+      WHERE n.run_id = ${runId} AND n.rank > ${afterRank}
+      ORDER BY n.rank LIMIT ${limit}`;
+  }
+
+  normalisationByVersion(version: number) {
+    return this.db.normalisationRun.findUnique({ where: { version } });
   }
 
   async setCandidateShift(tx: Tx, applicationId: string, shift: number): Promise<void> {
@@ -157,13 +176,13 @@ export class ScoringRepository {
     return this.db.normalisationRun.findFirst({ orderBy: { version: 'desc' } });
   }
 
-  async saveNormalisation(tx: Tx, version: number, keyIds: string[], stats: object, rows: NormalisedRow[]): Promise<NormalisationRun> {
+  async saveNormalisation(tx: Tx, version: number, keyIds: string[], stats: object, rows: RankedRow[]): Promise<NormalisationRun> {
     const run = await tx.normalisationRun.create({ data: { version, keyIds, stats } });
     for (let i = 0; i < rows.length; i += CHUNK) {
       await tx.normalisedScore.createMany({
         data: rows.slice(i, i + CHUNK).map((r) => ({
           runId: run.id, applicationId: r.applicationId, sheetId: r.sheetId, keyId: r.keyId,
-          shift: r.shift, raw: r.raw, normalised: r.normalised, wrong: r.wrong,
+          shift: r.shift, raw: r.raw, normalised: r.normalised, wrong: r.wrong, rank: r.rank,
         })),
       });
     }

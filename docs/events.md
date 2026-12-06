@@ -33,7 +33,7 @@
 | `application.confirmed.v1` | application | allocation (`allocation.candidates`), admitcard (`admitcard.events`), scoring (`scoring.candidates`) | `applicationId`, `userId`, `name`, `dob`, `districts[3]`, `needsAccessibility`, `needsScribe`, `submittedAt`, `photoKey`, `photoVersion` |
 | `application.photo_updated.v1` | application | admitcard (`admitcard.events`) | `applicationId`, `photoKey`, `photoVersion` (consumers ignore a version not newer than what they have) |
 | `seat.allocated.v1` | allocation | admitcard (`admitcard.events`), scoring (`scoring.candidates`) | `applicationId`, `centreId`, `centreCode`, `centreName`, `district`, `shift`, `seatNo`, `scribeSeatNo`, `groundFloor`, `runId` |
-| `scoring.normalised.v1` | scoring | none yet (results publication) | `runId`, `version`, `keyIds[]` |
+| `scoring.normalised.v1` | scoring | results (`results.normalised`) | `runId`, `version`, `keyIds[]`. The results service then pages through `GET /internal/merit/{version}` and fills its read model before anyone can see it |
 
 ### Job requests (also through the outbox)
 

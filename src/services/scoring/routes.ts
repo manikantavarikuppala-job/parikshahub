@@ -20,6 +20,9 @@ export function scoringRoutes(scan: ScanningController, score: ScoringController
   r.get('/scores/me', allowRoles('candidate'), score.myScores); // only after the publication minute
   r.get('/scores/candidates/:applicationId', allowRoles('admin', 'service'), score.explanation);
 
+  // INTERNAL: the results service copies a normalisation version, page by page, into its read model.
+  r.get('/internal/merit/:version', allowRoles('service'), score.meritPage);
+
   // Test-only: lets the scanning hub simulator know which candidates sat which shift.
   if (testControls) r.get('/__test/roster', allowRoles('service'), score.roster);
   return r;

@@ -2,7 +2,7 @@ import type { Role } from '../shared/http/internalAuth';
 
 // The gateway's whole public surface in one table. Anything not listed is a 404,
 // and /internal/* paths are never reachable from outside.
-export type Upstream = 'application' | 'payment' | 'allocation' | 'admitcard' | 'scoring';
+export type Upstream = 'application' | 'payment' | 'allocation' | 'admitcard' | 'scoring' | 'results';
 
 export interface RouteRule {
   prefix: string; // public path prefix, e.g. /api/applications
@@ -21,6 +21,9 @@ export const ROUTES: RouteRule[] = [
   { prefix: '/api/scanning', upstream: 'scoring', upstreamPrefix: '/scanning', access: ['hub', 'admin'], limitPerMin: 6000 },
   { prefix: '/api/keys', upstream: 'scoring', upstreamPrefix: '/keys', access: ['admin'], limitPerMin: 120 },
   { prefix: '/api/scores', upstream: 'scoring', upstreamPrefix: '/scores', access: ['candidate', 'admin'], limitPerMin: 120 },
+  // Result day: public lookup by application id + date of birth, served from the results read model.
+  { prefix: '/api/results/lookup', upstream: 'results', upstreamPrefix: '/results/lookup', access: 'public', limitPerMin: 30 },
+  { prefix: '/api/results', upstream: 'results', upstreamPrefix: '/results', access: ['candidate', 'admin'], limitPerMin: 120 },
 ];
 
 /** Longest matching prefix wins. Linear scan over a handful of rules: O(rules) per request. */

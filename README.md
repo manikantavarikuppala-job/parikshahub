@@ -7,7 +7,8 @@ workers, broken uploads, duplicate batches, corrupt images and revised answer ke
 
 - **Stack:** Node.js 24, TypeScript, Express 5, PostgreSQL 17 + Prisma 7, RabbitMQ 4, Redis 7,
   S3-compatible object store (RustFS), Docker Compose
-- **Architecture:** API gateway + 5 services (each with its own database) + 3 worker types, talking
+- **Architecture:** API gateway + 5 services with their own databases + a results read service (Redis)
+  + 3 worker types, talking
   through RabbitMQ events published from transactional outboxes. See [docs/solution.md](docs/solution.md).
 
 ## Run it (Docker only)
@@ -66,6 +67,14 @@ scores) and must only be pointed at a test environment.**
 | 4 | SIGKILL of the admit card worker mid-run | every seat has a READY card, one current card per candidate, nothing dead-lettered |
 | 7 | upload drops after 120 sheets and resumes, a batch uploaded twice, unreadable and corrupt images | one row per sheet, every batch complete, duplicates stored nothing, unreadable/corrupt sheets go to people, corrupt ones dead-lettered |
 | 10 | revised key: 3 answers changed, 1 question dropped | every affected sheet re-scored once, other shifts untouched, normalisation recomputed and traceable, candidate explanation adds up |
+| 12 | scoring service and worker killed before the publication minute | merit ranks 1..N in tie-break order, nothing visible before the minute, everything visible at it while scoring is down, wrong DOB looks like "not found", no double publication |
+
+Load test for result lookups (after scenario 12 has published results):
+
+```bash
+docker compose run --rm tools node --import tsx src/loadtest/results.ts --concurrency 100 --duration 30
+docker compose up -d --scale results=3     # result day: scale the read side out
+```
 
 Local development without Docker for the app itself: `npm install`, then `npm test` and `npm run typecheck`.
 
@@ -104,10 +113,12 @@ src/
     payment/          payment orders, provider adapter, webhooks, reconciler, refunds
     allocation/       demand report, deterministic seat allocation (+ worker)
     admitcard/        versioned admit cards, QR verification (+ worker)
-    scoring/          sheet uploads, answer keys, scoring, re-scoring, normalisation (+ worker)
+    scoring/          sheet uploads, answer keys, scoring, re-scoring, normalisation, merit (+ worker)
+    results/          result lookups from a Redis read model, publication embargo and revisions
   shared/             infrastructure only: RabbitMQ bus, outbox, inbox, logger, clock, HTTP, resilience
   simulators/         payment gateway, scanning hub
   scenarios/          scenario runner
+  loadtest/           result lookup load test
 prisma/<service>/     one schema and migration history per service database
 tests/                unit and property-based tests
 docs/                 solution, events, OpenAPI, operations

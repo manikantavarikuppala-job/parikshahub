@@ -41,7 +41,8 @@ From the "what we heard" notes and last year's failures:
 | **SD of a shift is 0.** | The formula would divide by zero; every candidate of that shift gets the overall mean. |
 | **Rounding.** | Marks are stored as integer quarters (+1 = 4, -0.25 = -1), so sums are exact. Normalised marks are rounded half away from zero to 2 decimals. |
 | **Absent candidates in normalisation.** | Only candidates with a scored sheet are counted. |
-| **Tie after wrong answers and date of birth** (open question). | Application id, so ranking is deterministic. (Merit list not built yet.) |
+| **Tie after wrong answers and date of birth** (open question). | Application id, so ranking is total and deterministic. |
+| **Result day: one IP, many people** (colleges, cyber cafés behind one address) vs per-IP rate limits. | Public lookups are limited per IP (30/min) to stop scraping; result day needs that limit raised or keyed differently (see operations). |
 | **Payment after the registration window closes.** | Allowed for forms submitted before the window closed (the window controls submission, not payment). |
 | **Photo after confirmation.** | Allowed; it supersedes the current admit card and queues the new one on the urgent lane. |
 
@@ -72,7 +73,11 @@ flowchart LR
   SCORE --- DB5[(scoring DB)]
   CW --> S3[(object store:<br/>photos, PDFs, sheet images)]
   SW --> S3
-  G --- R[(Redis: rate limits,<br/>token versions)]
+  G --> RES[results]
+  Broker --> RES
+  RES -->|copy merit pages before publication| SCORE
+  RES --- R
+  G --- R[(Redis: rate limits, token versions,<br/>results read model)]
 ```
 
 One candidate's path, all through events:
@@ -88,7 +93,10 @@ One candidate's path, all through events:
 5. `admitcard` creates card v1 when it has both the candidate and the seat and queues a generation
    job; the `admitcard-worker` draws the PDF (photo + QR) and marks it READY.
 6. After the exam, hubs upload sheet images to `scoring`; the `scoring-worker` reads and scores them
-   against the shift's latest key; key revisions re-score; normalisation runs when everything is resolved.
+   against the shift's latest key; key revisions re-score; normalisation (with merit ranks) runs when
+   everything is resolved and emits `scoring.normalised.v1`.
+7. `results` copies that normalisation version into its Redis read model. An admin schedules the
+   publication minute; from that second on, lookups are answered from Redis, whether or not scoring is up.
 
 ### Services and workers, and why these boundaries
 
@@ -99,7 +107,8 @@ One candidate's path, all through events:
 | payment | orders, provider events, refunds | money has its own consistency rules and must be swappable per provider; also serves objection fees |
 | allocation (+ worker) | candidate copies, centres, runs, seats | heavy batch job; must be deterministic and isolated from form edits |
 | admitcard (+ worker) | candidate/seat copies, card versions, PDFs | bursty CPU work (9 lakh PDFs) that scales on its own |
-| scoring (+ worker) | sheets, keys, scores, normalisation | night-time ingest of ~2 lakh images, re-scoring sagas |
+| scoring (+ worker) | sheets, keys, scores, normalisation, merit ranks | night-time ingest of ~2 lakh images, re-scoring sagas |
+| results | Redis read model of published revisions | result day is ~20 lakh reads in an hour; it must scale out alone and not depend on scoring |
 
 Workers are separate processes from their service's API, so a 9-lakh run never slows the API, and
 `docker compose up --scale <worker>=N` scales them independently. Every service has its own database
@@ -153,6 +162,13 @@ row. Re-scoring runs in chunks of 500 by sheet id; each chunk's scores and the c
 together, and `(sheet, key)` is unique, so a crash resumes without double scoring. Normalisation is a
 separate, versioned step that records the exact key ids it used.
 
+**ADR-8b Results from a read model, published by clock.** Each normalisation version is copied
+(paged by rank) into Redis as soon as it exists, so on result day nothing is computed or read from
+Postgres. A small publication schedule (revision, minute, reason) decides per request which revision
+is live, so the switch happens at the exact second. Corrections are new revisions with a mandatory
+reason; candidates see every revision they were shown. The read model can always be rebuilt from
+scoring's versioned history.
+
 **ADR-9 Only the gateway knows JWTs.** Services trust identity headers only with the internal token,
 and they are not published outside the Docker network. A token version in Redis lets a phone change
 revoke all older tokens with one lookup per request.
@@ -173,8 +189,8 @@ every service with a different entry command.
 | 3 Exactly one seat, same result on re-run | `seat_allocations` primary key on application id; deterministic allocator; verify runs |
 | 4 No sheet lost or scored twice | sheet barcode primary key; content hash; `(sheet, key)` primary key on scores |
 | 5 Every mark traceable | scores reference sheet + key; normalised scores reference run + key + sheet |
-| 6 All sheets scored with final key before publish; no early results | normalisation waits for zero pending sheets and no running re-score; `/scores/me` refuses before the publication time (Clock) |
-| 7 No silent changes to published results | not built (no publication/merit list yet) |
+| 6 All sheets scored with final key before publish; no early results | normalisation waits for zero pending sheets and no running re-score; only normalised versions reach the read model; lookups refuse before the scheduled minute (Clock) |
+| 7 No silent changes to published results | a published revision is never edited: a correction is a new revision with a mandatory reason, and lookups return the full revision history. Department notification of corrections is not built |
 | 8 Replaced card invalid everywhere | SUPERSEDED in the same transaction as the new version; QR verify answers REVOKED |
 | 9 Notify at least once, no duplicate per channel | not built |
 | 10 Own data only | gateway roles + services use the caller id from the gateway, never an id from the URL |
@@ -194,7 +210,7 @@ every service with a different entry command.
 | 9 | Objections and refunds | Not built | payment service already supports OBJECTION_FEE and idempotent refunds |
 | 10 | Revised key | **Pass** | scenario runner |
 | 11 | Scoring worker crashes mid re-score | Designed, not runner-tested | checkpointed chunks + unique scores |
-| 12 | Results at the exact minute, survive scoring outage | Not built | |
+| 12 | Results at the exact minute, survive scoring outage | **Pass** | scenario runner (scoring + worker stopped before the minute) and load test (~3,950 lookups/s on one container, p99 47 ms) |
 | 13 | 9 lakh SMS with drops, fallback channel | Not built | |
 | 14 | Corrected revision to departments | Not built | |
 | 15 | Late, out-of-order attendance | Not built | |
@@ -209,15 +225,19 @@ every service with a different entry command.
   shuffled input, preference fairness); payment state machine; scoring, change explanation and
   normalisation, including the SD = 0 and rounding cases.
 - **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
-  faults (simulator switches, SIGKILL through the Docker socket, broken/duplicate uploads, corrupt
-  images) and audits invariants directly in each service's database. 37 checks across scenarios 1, 2,
-  4, 7 and 10 pass with `--seed demo --size 2000`.
+  faults (simulator switches, SIGKILL or stop through the Docker socket, broken/duplicate uploads,
+  corrupt images) and audits invariants directly in each service's database. 47 checks across
+  scenarios 1, 2, 4, 7, 10 and 12 pass with `--seed demo`.
+- **Load test** (`src/loadtest/results.ts`): closed-loop virtual users against result lookups; reports
+  throughput, status counts and p50/p95/p99 latency. Numbers are in [operations.md](operations.md).
 
 ## 9. Known bugs, gaps and trade-offs
 
-- Not built: results publication and read model, merit list and tie-breaks, notifications (SMS/WhatsApp),
-  department webhooks, objections, centre cancellation in allocation, attendance, event v2 consumer,
-  merit list rebuild (scenarios 3, 9, 12-15, 18). No React frontend yet: the API is the interface.
+- Not built: notifications (SMS/WhatsApp), department webhooks, objections, centre cancellation in
+  allocation, attendance, event v2 consumer, merit list rebuild (scenarios 3, 9, 13-15, 18). No React
+  frontend yet: the API is the interface.
+- Admit card downloads go through the service; production should hand out pre-signed URLs (see
+  operations).
 - An allocation can be committed once; incremental allocation for late confirmations is designed
   (same algorithm over remaining capacity) but not built.
 - Simulators keep state in memory; restarting one forgets its orders and ledger.

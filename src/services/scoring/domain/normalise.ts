@@ -24,6 +24,25 @@ export interface NormalisedRow extends RawRow {
   normalised: number;
 }
 
+export interface RankedRow extends NormalisedRow {
+  rank: number;
+}
+
+/**
+ * Merit order from the brief: normalised marks (high first), then fewer wrong answers, then earlier
+ * date of birth (older first); finally application id so the order is always total and repeatable.
+ * Unknown dates of birth sort after known ones. O(N log N).
+ */
+export function rankMerit(rows: NormalisedRow[], dobOf: (applicationId: string) => string | null): RankedRow[] {
+  const dob = (id: string) => dobOf(id) ?? '9999-12-31';
+  return [...rows]
+    .sort((a, b) => b.normalised - a.normalised
+      || a.wrong - b.wrong
+      || (dob(a.applicationId) < dob(b.applicationId) ? -1 : dob(a.applicationId) > dob(b.applicationId) ? 1 : 0)
+      || (a.applicationId < b.applicationId ? -1 : a.applicationId > b.applicationId ? 1 : 0))
+    .map((r, i) => ({ ...r, rank: i + 1 }));
+}
+
 /** Round half away from zero to 2 decimals (EPSILON fixes cases like 1.005). */
 export function round2(x: number): number {
   return Math.sign(x) * Math.round((Math.abs(x) + Number.EPSILON) * 100) / 100;

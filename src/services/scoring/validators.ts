@@ -23,4 +23,9 @@ export const reviewSchema = z.object({
 
 export const sheetIdSchema = z.object({ sheetId: id });
 export const applicationIdSchema = z.object({ applicationId: z.string().min(1) });
-export const limitSchema = z.object({ limit: z.coerce.number().int().min(1).max(10_000).default(100) });
+export const meritQuerySchema = z.object({
+  version: z.coerce.number().int().min(1),
+  afterRank: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(10_000).default(5000),
+});
+export const limitSchema =z.object({ limit: z.coerce.number().int().min(1).max(10_000).default(100) });

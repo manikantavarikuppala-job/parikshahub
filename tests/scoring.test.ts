@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { normalise, round2 } from '../src/services/scoring/domain/normalise';
+import { normalise, rankMerit, round2 } from '../src/services/scoring/domain/normalise';
 import { explainChange, scoreSheet, type KeyData } from '../src/services/scoring/domain/scoreSheet';
 
 const key3: KeyData = { answers: [['A'], ['B', 'C'], ['D']], dropped: [] };
@@ -59,6 +59,13 @@ describe('normalise', () => {
     const r = (id: string, shift: number, raw: number) => ({ applicationId: id, sheetId: id, keyId: 'k', shift, rawQuarters: raw * 4, wrong: 0 });
     const { results } = normalise([r('a', 1, 30), r('b', 1, 30), r('c', 2, 10), r('d', 2, 50)]);
     expect(results.find((x) => x.applicationId === 'a')!.normalised).toBe(30);
+  });
+
+  it('ranks by normalised marks, then fewer wrong answers, then older date of birth, then id', () => {
+    const r = (id: string, normalised: number, wrong: number) => ({ applicationId: id, sheetId: id, keyId: 'k', shift: 1, rawQuarters: 0, wrong, raw: 0, normalised });
+    const dob: Record<string, string> = { a: '2000-01-01', b: '1995-01-01', c: '1995-01-01', d: '1990-01-01' };
+    const ranked = rankMerit([r('a', 50, 2), r('b', 50, 2), r('c', 50, 2), r('d', 50, 5), r('e', 60, 9)], (id) => dob[id] ?? null);
+    expect(ranked.map((x) => `${x.rank}:${x.applicationId}`)).toEqual(['1:e', '2:b', '3:c', '4:a', '5:d']);
   });
 
   it('rounds half away from zero', () => {

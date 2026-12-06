@@ -3,7 +3,7 @@ import { callerOf } from '../../shared/http/internalAuth';
 import type { ScanningService } from './domain/ScanningService';
 import type { ScoringService } from './domain/ScoringService';
 import {
-  applicationIdSchema, batchCreateSchema, batchParamsSchema, keySchema, limitSchema, reviewSchema, sheetIdSchema, sheetParamsSchema,
+  applicationIdSchema, batchCreateSchema, batchParamsSchema, keySchema, limitSchema, meritQuerySchema, reviewSchema, sheetIdSchema, sheetParamsSchema,
 } from './validators';
 
 /** Scanning hubs: batches and sheet uploads. */
@@ -60,6 +60,11 @@ export class ScoringController {
 
   myScores = async (_req: Request, res: Response) => {
     res.json(await this.scoring.myScores(callerOf(res).userId));
+  };
+
+  meritPage = async (req: Request, res: Response) => {
+    const { version, afterRank, limit } = meritQuerySchema.parse({ ...req.params, ...req.query });
+    res.json(await this.scoring.meritPage(version, afterRank, limit));
   };
 
   roster = async (req: Request, res: Response) => {

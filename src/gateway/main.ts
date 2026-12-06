@@ -17,6 +17,7 @@ const proxy = new UpstreamProxy({
   allocation: serviceUrl('allocation', 4003),
   admitcard: serviceUrl('admitcard', 4004),
   scoring: serviceUrl('scoring', 4005),
+  results: serviceUrl('results', 4006),
 });
 
 // Bodies stay raw bytes (rawBodyPrefix '/api'), so signed webhooks reach services unchanged.

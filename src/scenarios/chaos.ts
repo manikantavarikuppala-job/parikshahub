@@ -31,7 +31,20 @@ async function containersOf(service: string): Promise<{ Id: string; State: strin
   return res.body as { Id: string; State: string }[];
 }
 
-/** SIGKILL every replica of the service: no graceful shutdown, like a crash. */
+/**
+ * Take the service down and keep it down: an operator-style stop (immediate, t=0), which the restart
+ * policy respects. Use this to prove something works WITHOUT the service.
+ */
+export async function stopService(service: string): Promise<number> {
+  const list = (await containersOf(service)).filter((c) => c.State === 'running');
+  await Promise.all(list.map((c) => docker('POST', `/containers/${c.Id}/stop?t=0`)));
+  return list.length;
+}
+
+/**
+ * SIGKILL every replica of the service: no graceful shutdown, like a crash. The restart policy then
+ * brings it back by itself, as it would after a real crash.
+ */
 export async function killService(service: string): Promise<number> {
   const list = (await containersOf(service)).filter((c) => c.State === 'running');
   await Promise.all(list.map((c) => docker('POST', `/containers/${c.Id}/kill?signal=SIGKILL`)));

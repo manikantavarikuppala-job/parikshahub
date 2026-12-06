@@ -20,7 +20,8 @@ enum SheetStatus {
 // From application.confirmed.v1 (userId) and seat.allocated.v1 (shift)
 model ExamCandidate {
   applicationId String  @id @map("application_id")
-  userId        String? @unique @map("user_id")
+  userId        String?   @unique @map("user_id")
+  dob           DateTime? @db.Date // merit tie-break: older first
   shift         Int?
 
   @@map("exam_candidates")
@@ -114,8 +115,10 @@ model NormalisedScore {
   raw           Decimal @db.Decimal(7, 2)
   normalised    Decimal @db.Decimal(7, 2)
   wrong         Int // first tie-breaker for merit
+  rank          Int // merit: normalised desc, wrong asc, date of birth asc (older first), application id
 
   @@id([runId, applicationId])
+  @@index([runId, rank])
   @@map("normalised_scores")
 }
 

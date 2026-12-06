@@ -5,7 +5,7 @@ import { logger } from '../../../shared/logger';
 import { addToOutbox } from '../../../shared/messaging/outbox';
 import type { FileStorage } from '../../../shared/storage/s3';
 import type { ScoringRepository, Tx } from '../repositories';
-import { normalise } from './normalise';
+import { normalise, rankMerit } from './normalise';
 import { explainChange, scoreSheet, type KeyData, type Responses } from './scoreSheet';
 import { decodeSheetImage, QUESTIONS } from './sheetImage';
 
@@ -27,8 +27,8 @@ export class ScoringService {
   ) {}
 
   // ---------- events ----------
-  async onCandidateConfirmed(tx: Tx, e: { applicationId: string; userId: string }) {
-    await this.repo.setCandidateUser(tx, e.applicationId, e.userId);
+  async onCandidateConfirmed(tx: Tx, e: { applicationId: string; userId: string; dob?: string | null }) {
+    await this.repo.setCandidateUser(tx, e.applicationId, e.userId, e.dob ? new Date(`${e.dob}T00:00:00Z`) : null);
   }
 
   async onSeatAllocated(tx: Tx, e: { applicationId: string; shift: number }) {
@@ -166,8 +166,10 @@ export class ScoringService {
       return { status: 'UNCHANGED', detail: { version: previous.version } };
     }
     const result = normalise(rows);
+    const dobs = await this.repo.dobs();
+    const ranked = rankMerit(result.results, (id) => dobs.get(id) ?? null);
     const run = await this.repo.transaction(async (tx) => {
-      const saved = await this.repo.saveNormalisation(tx, (previous?.version ?? 0) + 1, keyIds, { shifts: result.shifts, overall: result.overall }, result.results);
+      const saved = await this.repo.saveNormalisation(tx, (previous?.version ?? 0) + 1, keyIds, { shifts: result.shifts, overall: result.overall }, ranked);
       await addToOutbox(tx, SCORES_NORMALISED, { runId: saved.id, version: saved.version, keyIds });
       return saved;
     }, 120_000);
@@ -221,6 +223,21 @@ export class ScoringService {
       }),
       normalised: normalised ? { normalisationVersion: norm!.version, keyVersion: latest?.version, value: Number(normalised.normalised) } : null,
       changesSincePreviousKey: previous && latest ? explainChange(sheet.responses as Responses, keyData(previous), keyData(latest)) : [],
+    };
+  }
+
+  /** For the results service: one page of a normalisation version in merit order. */
+  async meritPage(version: number, afterRank: number, limit: number) {
+    const run = await this.repo.normalisationByVersion(version);
+    if (!run) throw notFound('No such normalisation version');
+    const rows = await this.repo.meritPage(run.id, afterRank, limit);
+    return {
+      version,
+      createdAt: run.createdAt,
+      items: rows.map((r) => ({
+        applicationId: r.application_id, userId: r.user_id, dob: r.dob, shift: r.shift,
+        raw: Number(r.raw), normalised: Number(r.normalised), rank: r.rank,
+      })),
     };
   }
 

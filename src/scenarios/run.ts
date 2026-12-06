@@ -11,6 +11,7 @@ import { scenario2 } from './s02-allocation';
 import { scenario4 } from './s04-admitcards';
 import { scenario7 } from './s07-upload';
 import { scenario10 } from './s10-revised-key';
+import { scenario12 } from './s12-results';
 
 const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => Promise<void> }> = {
   1: { title: 'Payment: timeout + duplicate/late/lying callbacks', run: scenario1 },
@@ -18,6 +19,7 @@ const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => 
   4: { title: 'Admit cards: worker killed mid-run', run: scenario4 },
   7: { title: 'Scanning: broken upload resumes, duplicate batch', run: scenario7 },
   10: { title: 'Revised key: re-score, re-normalise, explain', run: scenario10 },
+  12: { title: 'Results: embargo to the minute, served with scoring down', run: scenario12 },
 };
 
 async function main() {

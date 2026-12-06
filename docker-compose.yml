@@ -22,6 +22,7 @@ x-app: &app
     ALLOCATION_URL: http://allocation:3000
     ADMITCARD_URL: http://admitcard:3000
     SCORING_URL: http://scoring:3000
+    RESULTS_URL: http://results:3000
     GATEWAY_SIM_URL: http://payment-sim:3000
     GATEWAY_SIM_PUBLIC_URL: http://localhost:4100
     PUBLIC_API_URL: http://gateway:3000 # how the payment simulator reaches our webhook
@@ -78,6 +79,12 @@ services:
     <<: *app
     environment: { <<: *app-env, SERVICE_NAME: scoring }
     command: ["sh", "-c", "npx prisma migrate deploy --config prisma/scoring.config.ts && exec node --import tsx src/services/scoring/main.ts"]
+
+  # Result lookups from a Redis read model: no database, scale it out for result day.
+  results:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: results }
+    command: ["node", "--import", "tsx", "src/services/results/main.ts"]
 
   # ---------- workers ----------
   scoring-worker:
