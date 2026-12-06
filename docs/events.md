@@ -1,0 +1,63 @@
+# Events and queues
+
+## How messages flow
+
+- Every message is written to the producing service's **outbox** table in the same transaction as
+  the state change, then published by the outbox relay to the topic exchange **`events`** with
+  publisher confirms. The routing key is the message type, e.g. `seat.allocated.v1`.
+- Every consumer (or worker type) has **its own durable queue** bound to the types it needs. Two
+  services interested in the same event each get their own copy.
+- Message properties: `messageId` (unique, the outbox row id), `type`, `contentType: application/json`,
+  header `x-trace-id` (the trace id of the request that caused it), `persistent: true`.
+
+## Delivery guarantees and retry rules
+
+| Rule | Detail |
+|---|---|
+| At least once | a message is acked only after the handler's transaction committed; a crash before the ack means redelivery |
+| Idempotent consumers | handlers record `messageId` in `processed_messages` in the same transaction as their work (inbox); duplicates are skipped. Workers are idempotent by state (a card only goes QUEUED -> READY once, scores are unique per sheet and key) |
+| Retry | on failure the message is copied to `<queue>.retry` (TTL 2 s, then dead-lettered back to `<queue>`), with header `x-attempt` |
+| Dead letter | after 3 attempts it goes to `<queue>.dlq` with `x-last-error`; nothing behind it is blocked |
+| Back-pressure | each consumer has a `prefetch` limit (unacked messages it may hold) |
+| Ordering | not relied on. Consumers use versions (photo version, card version) or "whichever arrives second does the work" |
+| Versioning | the version is part of the type (`*.v1`). A changed shape is published as `*.v2` alongside `*.v1` until every consumer has moved; consumers bind only to versions they understand |
+
+## Catalogue
+
+### Domain events
+
+| Type | Producer | Consumers (queue) | Payload |
+|---|---|---|---|
+| `payment.succeeded.v1` | payment | application (`application.payment-events`) | `orderId`, `purpose` (APPLICATION_FEE / OBJECTION_FEE), `referenceId`, `payerId`, `amountPaise` |
+| `payment.refunded.v1` | payment | none yet (objections) | `orderId`, `purpose`, `referenceId`, `amountPaise`, `reason` |
+| `application.confirmed.v1` | application | allocation (`allocation.candidates`), admitcard (`admitcard.events`), scoring (`scoring.candidates`) | `applicationId`, `userId`, `name`, `dob`, `districts[3]`, `needsAccessibility`, `needsScribe`, `submittedAt`, `photoKey`, `photoVersion` |
+| `application.photo_updated.v1` | application | admitcard (`admitcard.events`) | `applicationId`, `photoKey`, `photoVersion` (consumers ignore a version not newer than what they have) |
+| `seat.allocated.v1` | allocation | admitcard (`admitcard.events`), scoring (`scoring.candidates`) | `applicationId`, `centreId`, `centreCode`, `centreName`, `district`, `shift`, `seatNo`, `scribeSeatNo`, `groundFloor`, `runId` |
+| `scoring.normalised.v1` | scoring | none yet (results publication) | `runId`, `version`, `keyIds[]` |
+
+### Job requests (also through the outbox)
+
+| Type | Producer | Worker (queue) | Payload | Notes |
+|---|---|---|---|---|
+| `allocation.run_requested.v1` | allocation | allocation-worker (`allocation.runs`, prefetch 1) | `runId` | final failure marks the run FAILED |
+| `admitcard.generate.bulk.v1` | admitcard | admitcard-worker (`admitcard.bulk`, prefetch 8) | `cardId`, `applicationId`, `version` | first cards after allocation |
+| `admitcard.generate.urgent.v1` | admitcard | admitcard-worker (`admitcard.urgent`, prefetch 2) | same | reissues (photo/seat change); separate lane, never waits behind bulk |
+| `scoring.sheet_received.v1` | scoring | scoring-worker (`scoring.sheets`, prefetch 10) | `sheetId` | final failure moves the sheet to review (CORRUPT_IMAGE) |
+| `scoring.rescore_requested.v1` | scoring | scoring-worker (`scoring.rescore`, prefetch 1) | `keyId`, `shift`, `version` | checkpointed; resumes after a crash |
+| `scoring.normalise_requested.v1` | scoring | scoring-worker (`scoring.normalise`, prefetch 1) | `reason` | waits (no-op) until all sheets are resolved |
+
+## Payment provider webhooks
+
+- `POST /api/payments/webhooks/simulator` (public at the gateway, no user login).
+- Header `x-sim-signature`: hex HMAC-SHA256 of the **raw request body** with the shared webhook
+  secret. The gateway forwards the raw bytes unchanged; the payment service verifies them with a
+  constant-time compare. Anything else is rejected with 401.
+- Body: `eventId`, `orderId` (provider order), `paymentId`, `status` (`captured` / `failed`), `amountPaise`.
+- The provider retries failed deliveries (5 attempts, exponential back-off). Duplicates are expected:
+  the event id is recorded, and the order state machine ignores anything that does not move it forward.
+
+## Department notifications
+
+Not built yet. The intended design: an outbox per department delivery, signed the same way
+(HMAC-SHA256 over the raw body, with a timestamp and delivery id), retried with back-off for days,
+plus a pull endpoint so a department that was down can fetch every revision it missed.

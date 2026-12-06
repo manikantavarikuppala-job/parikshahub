@@ -1,0 +1,127 @@
+# ParikshaHub
+
+Backend for a state recruitment exam (Saptagiri State Recruitment Board): application and fee
+payment, seat allocation, admit cards, scanned answer sheets, versioned answer keys, re-scoring and
+normalisation. It is built to stay correct under failure: duplicate and lying payment callbacks, killed
+workers, broken uploads, duplicate batches, corrupt images and revised answer keys.
+
+- **Stack:** Node.js 24, TypeScript, Express 5, PostgreSQL 17 + Prisma 7, RabbitMQ 4, Redis 7,
+  S3-compatible object store (RustFS), Docker Compose
+- **Architecture:** API gateway + 5 services (each with its own database) + 3 worker types, talking
+  through RabbitMQ events published from transactional outboxes. See [docs/solution.md](docs/solution.md).
+
+## Run it (Docker only)
+
+```bash
+git clone https://github.com/manikantavarikuppala-job/parikshahub.git
+cd parikshahub
+docker compose up --build -d --wait      # first build takes a few minutes
+```
+
+This starts the gateway, the services, the workers, Postgres, RabbitMQ, Redis, the object store and
+the payment gateway simulator. Demo exam centres (450 centres in 30 districts) are seeded on startup.
+
+| What | Where |
+|---|---|
+| Public API (the only public entry point) | http://localhost:8080/api |
+| Payment checkout simulator | http://localhost:4100 |
+| RabbitMQ management UI | http://localhost:15672 (ph / ph) |
+| Object store console | http://localhost:9001 (ph-access / ph-secret-key) |
+
+### Demo logins
+
+| Role | How |
+|---|---|
+| Admin | `POST /api/auth/staff/login` `{"username":"admin","password":"Demo@12345"}` |
+| Scanning hub | `hub1` / `Demo@12345` |
+| Department | `dept1` / `Demo@12345` |
+| Candidate | register with phone + email OTPs: `POST /api/auth/register/start`, then `/api/auth/register/verify`. In this demo environment the codes are not sent anywhere; read them from Redis: `docker compose exec redis redis-cli GET test:otp:REGISTER:<phone or email>` |
+
+Every login returns a bearer token: `Authorization: Bearer <token>`.
+
+```bash
+TOKEN=$(curl -s -X POST localhost:8080/api/auth/staff/login -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"Demo@12345"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
+curl -s localhost:8080/api/allocation/demand -H "Authorization: Bearer $TOKEN"
+```
+
+## Tests
+
+```bash
+# Unit and property-based tests (fast-check): allocation invariants, payment state machine, scoring
+docker compose run --rm tools npx vitest run
+
+# Scenario runner: drives the running system, injects faults, audits every invariant in the databases
+docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 4 7 10 --seed demo --size 2000
+```
+
+The runner prints PASS/FAIL per check and exits non-zero on any failure. The same `--seed` gives the
+same candidates, preferences, sheets and keys. **It resets exam data (candidates, seats, cards, sheets,
+scores) and must only be pointed at a test environment.**
+
+| Scenario | Faults injected | Invariants checked |
+|---|---|---|
+| 1 | gateway timeout, success callback twice (second one 5 s late, new event id), callback that says "failed" although money was taken | one PAID order, money taken once (simulator ledger), one confirmation event; reconciler corrects the lying callback |
+| 2 | second commit while/after running | demand vs capacity, no overfilled centre-shift, one seat per candidate, accessibility on ground floor, identical result on re-run (hashes) |
+| 4 | SIGKILL of the admit card worker mid-run | every seat has a READY card, one current card per candidate, nothing dead-lettered |
+| 7 | upload drops after 120 sheets and resumes, a batch uploaded twice, unreadable and corrupt images | one row per sheet, every batch complete, duplicates stored nothing, unreadable/corrupt sheets go to people, corrupt ones dead-lettered |
+| 10 | revised key: 3 answers changed, 1 question dropped | every affected sheet re-scored once, other shifts untouched, normalisation recomputed and traceable, candidate explanation adds up |
+
+Local development without Docker for the app itself: `npm install`, then `npm test` and `npm run typecheck`.
+
+## Simulators
+
+```bash
+# Scanning hub: uploads sheets for candidates who have seats, with faults
+docker compose run --rm tools node --import tsx src/simulators/scanningHub/main.ts \
+  --limit 1000 --batch-size 200 --break-after 120 --duplicate --unreadable 0.02 --corrupt 3
+
+# Payment gateway: flip faults at any time
+curl -X POST localhost:4100/__faults -H 'content-type: application/json' \
+  -d '{"payTimeout":true,"duplicateCallback":true,"duplicateDelayMs":5000}'
+curl localhost:4100/v1/ledger/<applicationId>      # how much money was really taken
+```
+
+## Scale, kill, recover
+
+```bash
+docker compose up -d --scale admitcard-worker=3 --scale scoring-worker=2   # more workers
+docker compose kill admitcard-worker        # crash it (SIGKILL); unacked work goes back to the queue
+docker compose up -d admitcard-worker       # bring it back; it carries on where the queue is
+docker compose logs -f admitcard-worker     # JSON logs with a trace id per request/event
+```
+
+Services restart on their own after a process crash (`restart: unless-stopped`); a container stopped
+with `docker compose kill` counts as stopped on purpose, so start it again with `up -d`.
+
+## Project layout
+
+```
+src/
+  gateway/            public entry point: auth, roles, rate limits, circuit breakers, routing
+  services/
+    application/      registration, OTP login, application form, photo
+    payment/          payment orders, provider adapter, webhooks, reconciler, refunds
+    allocation/       demand report, deterministic seat allocation (+ worker)
+    admitcard/        versioned admit cards, QR verification (+ worker)
+    scoring/          sheet uploads, answer keys, scoring, re-scoring, normalisation (+ worker)
+  shared/             infrastructure only: RabbitMQ bus, outbox, inbox, logger, clock, HTTP, resilience
+  simulators/         payment gateway, scanning hub
+  scenarios/          scenario runner
+prisma/<service>/     one schema and migration history per service database
+tests/                unit and property-based tests
+docs/                 solution, events, OpenAPI, operations
+```
+
+## Documents
+
+- [docs/solution.md](docs/solution.md): derived requirements, conflicts and decisions, architecture,
+  decision records, scenario status, known gaps, use of AI
+- [docs/events.md](docs/events.md): every event and queue, shapes, producers, consumers, retry rules
+- [docs/openapi.yaml](docs/openapi.yaml): public API
+- [docs/operations.md](docs/operations.md): deployment, admit card release and result day, numbers
+
+## Live deployment and video
+
+- Live URL: _to be added_
+- Walkthrough video: _to be added_

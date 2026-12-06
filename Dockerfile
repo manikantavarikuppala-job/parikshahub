@@ -11,6 +11,7 @@ COPY prisma ./prisma
 RUN for cfg in prisma/*.config.ts; do npx prisma generate --config "$cfg"; done
 
 COPY src ./src
+COPY tests ./tests
 
 ENV NODE_ENV=development
 # TypeScript runs through tsx's loader in a single node process (signals reach the app directly).

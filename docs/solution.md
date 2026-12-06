@@ -1,0 +1,254 @@
+# ParikshaHub: solution document
+
+## 1. What this is
+
+A backend for one recruitment exam cycle (~9 lakh applicants, 450 centres, 3 shifts) whose core job is
+to stay correct when things go wrong: duplicate or lying payment callbacks, killed workers, broken
+and duplicated uploads, unreadable or corrupt sheets, revised answer keys. I prioritised the scenarios
+the brief names for the minimum level (1, 2, 4, 7, 10), proved each with the scenario runner, and
+built the rest of the flow around them only where it was needed for an honest end-to-end path.
+
+## 2. Requirements I derived
+
+From the "what we heard" notes and last year's failures:
+
+| # | Requirement | Source |
+|---|---|---|
+| R1 | A fee is charged at most once per application, whatever the gateway does (timeouts, repeated/late callbacks, callback and status query disagreeing). An upheld objection is refunded exactly once. | Finance, last year's double charges |
+| R2 | The provider is replaceable without touching the flow (simulator today, Razorpay/Stripe later). | My own requirement for the payment design |
+| R3 | Seats: no centre-shift over capacity; accessibility needs (ground floor, scribe) are hard constraints; district preference first, then application time; the same input always gives the same allocation. | Controller of exams, last year's overfilled centres |
+| R4 | Allocation is a batch after applications close, not first-come-first-served at payment time (otherwise someone's 2nd choice can take another person's 1st choice). Demand must be visible before seats are committed. | Derived from R3 |
+| R5 | Admit cards: one current card per candidate; a replaced card is invalid everywhere including its QR code; a photo change regenerates only that card, ahead of the bulk run; candidates see "queued/ready" while generation runs. | Last year's stale photos, helpdesk |
+| R6 | Uploads from hubs on poor networks resume where they stopped; the same batch twice (even from another hub) stores nothing twice; the same barcode with different content is never silently replaced. | Scanning agency |
+| R7 | Unreadable sheets go to people without holding up everyone else's scoring; a corrupt image never blocks the queue. | Scanning agency, brief scenario 16 |
+| R8 | Answer keys are versioned data (multiple correct answers, dropped questions). A revision re-scores every affected sheet, then normalisation is recomputed. Every mark traces to its sheet, key version and normalisation version. | Subject experts, last year's partial revision |
+| R9 | A candidate can see why provisional and final marks differ, but nobody sees results before the announced minute. | Helpdesk, chairman |
+| R10 | Every candidate sees only their own data. | Invariant 10 |
+| R11 | One public entry point with authentication, roles, rate limits and circuit breakers; internal endpoints unreachable from outside. | My own security requirement |
+| R12 | Candidate accounts are verified: phone and email OTPs at registration; a phone change needs the new number's OTP, alerts the old number and email, and logs out every session. | My own requirement (helpdesk, identity) |
+
+## 3. Conflicts, open questions and what I decided
+
+| Conflict / question | Decision |
+|---|---|
+| **"Everyone at once, exact minute" vs SMS at 100/s.** 9 lakh SMS at 100/s take 2.5 hours, not 30 minutes. | (Not built yet.) The website is the channel that is live at the minute for everyone; SMS + WhatsApp share the notification load in parallel within their limits; cost trade-off goes in operations. |
+| **Callback vs status query disagree.** | The provider's status query is the source of truth. A reconciler re-checks orders still CREATED and recent FAILED ones; a success always wins over a failure; PAID never moves back. |
+| **Two different orders both captured for one application.** | The second becomes REFUND_PENDING and is refunded with a fixed idempotency key (refund-<orderId>), so retries can't refund twice. |
+| **"Fair" allocation vs application time.** | Preference rounds: everyone's 1st choice is tried (in application-time order) before anyone's 2nd choice, then 3rd, then any district with space. Ties in time are broken by application id. |
+| **Accessibility vs "everyone gets a seat" when accessible capacity is genuinely short** (e.g. 1,000 ground-floor seats, 1,200 candidates who need one). | Both invariants can't hold. A commit run is refused with the shortfall per district; an admin adds accessible capacity, or explicitly overrides (`allowShortfall`), in which case those who don't fit are listed as unallocated with a reason and alerted. Nobody who needs the ground floor is seated upstairs. Open question for the board: who gets the scarce seats? I use application time, since severity data is not provided. |
+| **"Don't wait for 3,000 unreadable sheets" vs "results never wrong".** | Scoring of readable sheets never waits. Normalisation waits until every sheet is resolved, because a shift's mean and SD depend on all its sheets; publication waits for normalisation. |
+| **A key revision arrives while re-scoring for the previous one is running.** | The older run stops at its next chunk; the newer run re-scores everything. Normalisation waits until no re-scoring is running. |
+| **SD of a shift is 0.** | The formula would divide by zero; every candidate of that shift gets the overall mean. |
+| **Rounding.** | Marks are stored as integer quarters (+1 = 4, -0.25 = -1), so sums are exact. Normalised marks are rounded half away from zero to 2 decimals. |
+| **Absent candidates in normalisation.** | Only candidates with a scored sheet are counted. |
+| **Tie after wrong answers and date of birth** (open question). | Application id, so ranking is deterministic. (Merit list not built yet.) |
+| **Payment after the registration window closes.** | Allowed for forms submitted before the window closed (the window controls submission, not payment). |
+| **Photo after confirmation.** | Allowed; it supersedes the current admit card and queues the new one on the urgent lane. |
+
+## 4. Architecture
+
+```mermaid
+flowchart LR
+  C[Candidate / Admin / Hub / Department] -->|HTTPS| G[API gateway<br/>JWT, roles, rate limits,<br/>circuit breakers]
+  PSIM[Payment gateway simulator] -->|signed webhook| G
+  G --> APP[application]
+  G --> PAY[payment]
+  G --> ALLOC[allocation]
+  G --> CARD[admitcard]
+  G --> SCORE[scoring]
+  APP -->|internal HTTP| PAY
+  PAY -->|orders, status, refunds| PSIM
+  subgraph Broker[RabbitMQ: events exchange + one queue per consumer, retry and DLQ per queue]
+  end
+  APP & PAY & ALLOC & CARD & SCORE -->|outbox relay| Broker
+  Broker --> APP & ALLOC & CARD & SCORE
+  Broker --> AW[allocation-worker]
+  Broker --> CW[admitcard-worker]
+  Broker --> SW[scoring-worker]
+  APP --- DB1[(application DB)]
+  PAY --- DB2[(payment DB)]
+  ALLOC --- DB3[(allocation DB)]
+  CARD --- DB4[(admitcard DB)]
+  SCORE --- DB5[(scoring DB)]
+  CW --> S3[(object store:<br/>photos, PDFs, sheet images)]
+  SW --> S3
+  G --- R[(Redis: rate limits,<br/>token versions)]
+```
+
+One candidate's path, all through events:
+
+1. `application` registers the candidate (phone + email OTPs), takes the form and photo, and asks
+   `payment` for an order (the fee is decided on the server).
+2. `payment` creates the order at the provider; the provider's signed webhook comes back through the
+   gateway; the order becomes PAID and `payment.succeeded.v1` is written to the outbox.
+3. `application` confirms the form and emits `application.confirmed.v1`; `allocation`, `admitcard` and
+   `scoring` each keep the copy they need.
+4. After the window closes, an admin checks the demand report and commits an allocation run; the
+   `allocation-worker` writes every seat in one transaction and emits `seat.allocated.v1` per candidate.
+5. `admitcard` creates card v1 when it has both the candidate and the seat and queues a generation
+   job; the `admitcard-worker` draws the PDF (photo + QR) and marks it READY.
+6. After the exam, hubs upload sheet images to `scoring`; the `scoring-worker` reads and scores them
+   against the shift's latest key; key revisions re-score; normalisation runs when everything is resolved.
+
+### Services and workers, and why these boundaries
+
+| Component | Owns | Why separate |
+|---|---|---|
+| gateway | nothing persistent (Redis counters, token versions) | single public surface; security rules in one place |
+| application | users, OTPs, application forms | identity and form data change together |
+| payment | orders, provider events, refunds | money has its own consistency rules and must be swappable per provider; also serves objection fees |
+| allocation (+ worker) | candidate copies, centres, runs, seats | heavy batch job; must be deterministic and isolated from form edits |
+| admitcard (+ worker) | candidate/seat copies, card versions, PDFs | bursty CPU work (9 lakh PDFs) that scales on its own |
+| scoring (+ worker) | sheets, keys, scores, normalisation | night-time ingest of ~2 lakh images, re-scoring sagas |
+
+Workers are separate processes from their service's API, so a 9-lakh run never slows the API, and
+`docker compose up --scale <worker>=N` scales them independently. Every service has its own database
+and its own connection string; services never read each other's tables.
+
+## 5. Decision records
+
+**ADR-1 Microservices in one repository.** Independent processes, databases and containers; one repo
+so a reviewer can run everything with one command and a change across services is one commit. Shared
+code (`src/shared`) is infrastructure only (bus, outbox, inbox, logger, HTTP, resilience); no business
+logic is shared.
+
+**ADR-2 RabbitMQ, not Kafka.** Most of the work is task queues: per-message acks, retry with a
+dead-letter queue, competing consumers that scale by adding copies, prefetch for back-pressure.
+Kafka would need retries/DLQ built by hand, a poison message blocks a whole partition, and consumers
+are capped by the partition count. Kafka's strength, replay, is covered by keeping history in Postgres
+(outbox, versioned keys, scores, normalisation runs). At ~9 lakh candidates throughput is not the
+deciding factor.
+
+**ADR-3 Transactional outbox + idempotent inbox everywhere.** State and the event that announces it
+are written in one transaction; a relay publishes unsent rows with publisher confirms
+(`FOR UPDATE SKIP LOCKED`, so several relays can run). Consumers record the message id in
+`processed_messages` in the same transaction as their work. Result: events can be late or duplicated
+but never lost, and duplicates have no effect. Job requests (generate a card, re-score a shift) use
+the same path, so a job can't be lost between "row created" and "job sent".
+
+**ADR-4 Ack after work, retry queue, dead-letter queue.** A message is acked only after its handler
+committed. Failures go to `<queue>.retry` (fixed TTL, so no head-of-line blocking), then back; after 3
+attempts to `<queue>.dlq` with the last error. Where a human must act, the last failure also moves the
+entity to a visible state (allocation run FAILED, sheet NEEDS_REVIEW with CORRUPT_IMAGE).
+
+**ADR-5 Payment provider adapter; status query is the truth.** `PaymentProvider` (createOrder,
+verifyWebhook, parseWebhook, fetchStatus, refund) isolates the provider. The order state machine is a
+pure function; database partial unique indexes allow at most one PAID and one open order per
+purpose+reference. Webhooks are verified over the raw bytes (HMAC-SHA256), deduplicated by event id,
+and applied with the order row locked.
+
+**ADR-6 Batch, deterministic allocation with a pure core.** `allocate()` has no I/O, randomness or
+clock: fixed sort order, fixed tie-breakers, per-district pools with forward-only pointers (amortised
+O(1) per seat, O(N log N) overall). The commit transaction checks for overfilled centre-shifts before
+committing; a verify run recomputes and compares input/result hashes. One active run at a time
+(partial unique index) and an advisory lock around seat writes.
+
+**ADR-7 Versioned admit cards on two lanes.** Each change creates a new card version and supersedes the
+old one in the same transaction (a partial unique index keeps one current card per candidate). Bulk
+and urgent generation are separate queues consumed in parallel, so a reissue never waits behind the
+bulk run. PDFs are stored under a fixed key per version, so a retried job overwrites the same file.
+
+**ADR-8 Keys and scores as versioned data; re-scoring as a checkpointed saga.** A key revision is a new
+row. Re-scoring runs in chunks of 500 by sheet id; each chunk's scores and the checkpoint commit
+together, and `(sheet, key)` is unique, so a crash resumes without double scoring. Normalisation is a
+separate, versioned step that records the exact key ids it used.
+
+**ADR-9 Only the gateway knows JWTs.** Services trust identity headers only with the internal token,
+and they are not published outside the Docker network. A token version in Redis lets a phone change
+revoke all older tokens with one lookup per request.
+
+**ADR-10 Injectable clock and trace ids.** Business code asks a `Clock`; a test-only endpoint moves it.
+Every request, outbox row and message carries one trace id (AsyncLocalStorage), printed in JSON logs.
+
+**ADR-11 Pragmatic infrastructure choices.** RustFS as the S3-compatible store (MinIO no longer
+publishes free images); TypeScript runs through tsx (no build step to keep in sync); one image for
+every service with a different entry command.
+
+## 6. Invariants and where they are enforced
+
+| Invariant | Enforced by |
+|---|---|
+| 1 Fee charged once; refund once | order state machine (`payment/stateMachine.ts`), partial unique indexes, webhook event dedup, row lock, fixed refund idempotency key, reconciler |
+| 2 No centre-shift over capacity | pure allocator pools + overfill query inside the commit transaction (rollback on violation) |
+| 3 Exactly one seat, same result on re-run | `seat_allocations` primary key on application id; deterministic allocator; verify runs |
+| 4 No sheet lost or scored twice | sheet barcode primary key; content hash; `(sheet, key)` primary key on scores |
+| 5 Every mark traceable | scores reference sheet + key; normalised scores reference run + key + sheet |
+| 6 All sheets scored with final key before publish; no early results | normalisation waits for zero pending sheets and no running re-score; `/scores/me` refuses before the publication time (Clock) |
+| 7 No silent changes to published results | not built (no publication/merit list yet) |
+| 8 Replaced card invalid everywhere | SUPERSEDED in the same transaction as the new version; QR verify answers REVOKED |
+| 9 Notify at least once, no duplicate per channel | not built |
+| 10 Own data only | gateway roles + services use the caller id from the gateway, never an id from the URL |
+
+## 7. Scenario status
+
+| # | Scenario | Status | How it was verified |
+|---|---|---|---|
+| 1 | Duplicate/late payment callbacks | **Pass** | scenario runner (+ lying "failed" callback variant) |
+| 2 | Allocate everyone, deterministic | **Pass** | scenario runner, property tests |
+| 3 | Centre cancelled | Not built | admit card side handles a changed seat (reissue on urgent lane); allocation-side move not built |
+| 4 | Card worker killed mid-run | **Pass** | scenario runner (SIGKILL) |
+| 5 | Photo updated after card | **Works** | end-to-end test script (old QR REVOKED, v2 READY); not in the runner |
+| 6 | Downloads during generation | Partial | status endpoint (QUEUED/READY); no load test yet |
+| 7 | Upload breaks, duplicate batch | **Pass** | scenario runner |
+| 8 | Unreadable sheets to people | **Works** | runner scenarios 7 and 10 (review queue, manual resolution, normalisation waits) |
+| 9 | Objections and refunds | Not built | payment service already supports OBJECTION_FEE and idempotent refunds |
+| 10 | Revised key | **Pass** | scenario runner |
+| 11 | Scoring worker crashes mid re-score | Designed, not runner-tested | checkpointed chunks + unique scores |
+| 12 | Results at the exact minute, survive scoring outage | Not built | |
+| 13 | 9 lakh SMS with drops, fallback channel | Not built | |
+| 14 | Corrected revision to departments | Not built | |
+| 15 | Late, out-of-order attendance | Not built | |
+| 16 | Corrupt image | **Pass** | runner scenario 7 (dead-lettered, moved to review, rest unaffected) |
+| 17 | Event shape change | Partial | every event type is versioned (`*.v1`); no v2 consumer demonstrated |
+| 18 | Rebuild merit list from history | Not built | |
+
+## 8. Tests
+
+- **Unit and property-based** (`tests/`, vitest + fast-check): the allocator against hundreds of random
+  centre layouts and candidate lists (no overfill, exactly once, accessibility, determinism under
+  shuffled input, preference fairness); payment state machine; scoring, change explanation and
+  normalisation, including the SD = 0 and rounding cases.
+- **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
+  faults (simulator switches, SIGKILL through the Docker socket, broken/duplicate uploads, corrupt
+  images) and audits invariants directly in each service's database. 37 checks across scenarios 1, 2,
+  4, 7 and 10 pass with `--seed demo --size 2000`.
+
+## 9. Known bugs, gaps and trade-offs
+
+- Not built: results publication and read model, merit list and tie-breaks, notifications (SMS/WhatsApp),
+  department webhooks, objections, centre cancellation in allocation, attendance, event v2 consumer,
+  merit list rebuild (scenarios 3, 9, 12-15, 18). No React frontend yet: the API is the interface.
+- An allocation can be committed once; incremental allocation for late confirmations is designed
+  (same algorithm over remaining capacity) but not built.
+- Simulators keep state in memory; restarting one forgets its orders and ledger.
+- Outbox and processed-message tables are never pruned; production needs a retention job.
+- Rate limiting is a fixed window (a burst at a window boundary can reach twice the limit).
+- Circuit breakers are per process, not shared between gateway copies.
+- The scenario runner resets exam data and mounts the Docker socket: test environments only.
+- Candidate names travel in events between services (needed for cards); phone, email and DOB do not
+  leave the application service except DOB inside `application.confirmed.v1` for future tie-breaks.
+- Demo secrets (internal token, JWT secret, OTP pepper, store keys) are development defaults in
+  `docker-compose.yml`; production values must come from the environment.
+
+## 10. Use of AI
+
+I built this with Claude Code (Anthropic) as a pair programmer. Before any code I set the rules:
+microservices with a gateway, routes/controller/service/repository layering and SOLID, no dead code,
+complexity checked on every loop, `Promise.all` for independent work, authentication, rate limiting
+and circuit breakers at the gateway, public and internal endpoints separated. Design choices I made or
+changed during the build: Prisma instead of Drizzle, payment as a separate service with a pluggable
+provider, phone and email OTP verification with phone-change revocation, batch allocation after the
+window instead of allocating at payment time, refusing to seat accessibility candidates upstairs when
+ground-floor capacity is short.
+
+The AI wrote most of the code. I reviewed each service's plan (tables, flows, edge cases) before it
+was written and had the reasoning explained. Verification did not rely on reading code alone:
+strict TypeScript, unit and property tests, end-to-end scripts through the gateway, and the scenario
+runner, which audits the databases directly. The runner found real bugs that were then fixed:
+
+- a payment callback that wrongly said "failed" was never corrected, because the reconciler only
+  looked at CREATED orders;
+- a repeated seat event returned early without making sure the candidate had an admit card;
+- `pg_advisory_xact_lock` returns void, which Prisma could not read, failing every allocation commit
+  (caught on the first live run; the run correctly went to FAILED after 3 attempts with nothing written);
+- corrupt sheet images reached the dead-letter queue but stayed invisible to reviewers.
