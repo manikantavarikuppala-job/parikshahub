@@ -22,7 +22,7 @@ function write(scope: string, session: Session | null): void {
 }
 
 /** A login kept per area (candidate / admin), surviving reloads where storage allows. */
-export function useSession(scope: 'candidate' | 'admin') {
+export function useSession(scope: 'candidate' | 'admin' | 'hub' | 'centre') {
   const [session, setSession] = useState<Session | null>(() => read(scope));
   const login = useCallback((s: Session) => {
     write(scope, s);

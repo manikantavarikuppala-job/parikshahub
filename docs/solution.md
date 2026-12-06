@@ -189,6 +189,12 @@ the vendor's 100/s; our row id is the vendor's idempotency key. Silent drops are
 delivery receipts and only those candidates get a WhatsApp message (the cost lever). A broker queue was
 not used here because the state per message (sent, receipt, fallback) has to be queried anyway.
 
+**ADR-8g Attendance is ordered by when it was marked.** Centres may be offline, so marks carry the
+device time they were made; per candidate the latest marking time wins (`ON CONFLICT ... WHERE newer`),
+which makes late, out-of-order and repeated syncs safe. Attendance lives with the sheets in the scoring
+service, because its only job is to decide whether a sheet may count; a person decides flagged sheets
+(score after checking, or void).
+
 **ADR-8e Changing an event's shape.** Event contracts live in `src/shared/contracts`, with a tolerant
 reader that turns every version into one internal shape. The producer's versions are a runtime switch
 (Redis flag): v1 → v1 and v2 side by side → v2. Consumers are upgraded to read both before the
@@ -243,7 +249,7 @@ every service with a different entry command.
 | 12 | Results at the exact minute, survive scoring outage | **Pass** | scenario runner (scoring + worker stopped before the minute) and load test (~3,950 lookups/s on one container, p99 47 ms) |
 | 13 | 9 lakh SMS with drops, fallback channel | **Pass** (scaled to 3,000) | scenario runner: every candidate reached, the 51 silently dropped SMS reached on WhatsApp and nobody else, at most one message per phone per channel, vendor never above 100/s, worker crashed mid-run |
 | 14 | Corrected revision to departments | Not built | |
-| 15 | Late, out-of-order attendance | Not built | |
+| 15 | Late, out-of-order attendance | **Pass** | scenario runner: an older mark arriving later is ignored; a sheet of a candidate marked absent is flagged, not scored; a late "absent" pulls an already scored sheet out of the merit list; a corrected "present" puts it back; re-sending a batch changes nothing |
 | 16 | Corrupt image | **Pass** | runner scenario 7 (dead-lettered, moved to review, rest unaffected) |
 | 17 | Event shape change | **Pass** | scenario runner: seat.allocated moved v1 → v1+v2 → v2 with a runtime switch; a v1-only consumer kept working while both were published; one reissue per candidate despite two shapes; admit card and scoring agree with allocation for everyone |
 | 18 | Rebuild merit list from history | **Pass** | scenario runner: the published merit list and its read model were deleted; the rebuild from scores, keys and dates of birth was byte-for-byte identical, and every lookup answered as before |
@@ -256,17 +262,20 @@ every service with a different entry command.
   normalisation, including the SD = 0 and rounding cases.
 - **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
   faults (simulator switches, SIGKILL or stop through the Docker socket, broken/duplicate uploads,
-  corrupt images) and audits invariants directly in each service's database. 13 scenarios, 93 checks:
-  1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 17 and 18. The last full run passed 92 of 93; the failure (SMS
-  sent in a burst at a clock-second boundary, see below) was fixed and scenario 13 passed again.
+  corrupt images, offline centres syncing late) and audits invariants directly in each service's
+  database. 14 scenarios, 102 checks: 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 15, 17 and 18. The last full
+  run of the first 13 passed 92 of 93; the failure (SMS sent in a burst at a clock-second boundary, see
+  below) was fixed and scenario 13 passed again; scenario 15 was added afterwards and passed.
 - **Load test** (`src/loadtest/results.ts`): closed-loop virtual users against result lookups; reports
   throughput, status counts and p50/p95/p99 latency. Numbers are in [operations.md](operations.md).
 
 ## 9. Known bugs, gaps and trade-offs
 
-- Not built: department webhooks for corrected revisions (14) and late, out-of-order attendance (15).
-  Centre cancellations and results don't trigger campaigns automatically yet: an admin starts a
-  notification campaign per topic.
+- Not built: department webhooks for corrected revisions (scenario 14). Centre cancellations and
+  results don't trigger notification campaigns automatically yet: an admin starts one per topic.
+- Attendance and a sheet being scored at the same instant for a candidate with no earlier mark could
+  race; the reader re-checks attendance inside the scoring transaction and a later "absent" flags the
+  sheet anyway, so the window is small, but it is not closed with a lock.
 - A phone number changed after confirmation is not yet propagated to the notification service.
 - The web portal (React + Vite) covers every flow (candidate journey, result lookup, QR verification,
   admin control room) but has had no accessibility audit, translations or end-to-end UI tests.

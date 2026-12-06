@@ -24,7 +24,7 @@ the payment gateway simulator. Demo exam centres (450 centres in 30 districts) a
 
 | What | Where |
 |---|---|
-| Web portal (candidate, results and QR verify, admin) | http://localhost:8080 |
+| Web portal (home, candidate, results, QR verify, exam centre, scanning hub, Board control room) | http://localhost:8080 |
 | Public API (the only public entry point) | http://localhost:8080/api |
 | Payment checkout simulator | http://localhost:4100 |
 | RabbitMQ management UI | http://localhost:15672 (ph / ph) |
@@ -35,8 +35,9 @@ the payment gateway simulator. Demo exam centres (450 centres in 30 districts) a
 | Role | How |
 |---|---|
 | Admin | `POST /api/auth/staff/login` `{"username":"admin","password":"Demo@12345"}` |
-| Scanning hub | `hub1` / `Demo@12345` |
+| Scanning hub | `hub1` / `Demo@12345` (portal: Scanning hub, with a demo scanner, connection drop and resume) |
 | Department | `dept1` / `Demo@12345` |
+| Exam centre (attendance) | `centre1` / `Demo@12345` (portal: Exam centre) |
 | Candidate | register in the portal (or `POST /api/auth/register/start`, then `/api/auth/register/verify`). SMS and email are simulated, so in this demo environment the start response also returns the codes (`demoCodes`) and the portal fills them in. This never happens with `NODE_ENV=production`. |
 
 Every login returns a bearer token: `Authorization: Bearer <token>`.
@@ -54,7 +55,7 @@ curl -s localhost:8080/api/allocation/demand -H "Authorization: Bearer $TOKEN"
 docker compose run --rm tools npx vitest run
 
 # Scenario runner: drives the running system, injects faults, audits every invariant in the databases
-docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 9 10 11 12 13 17 18 --seed demo --size 2000
+docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 9 10 11 12 13 15 17 18 --seed demo --size 2000
 ```
 
 The runner prints PASS/FAIL per check and exits non-zero on any failure. The same `--seed` gives the
@@ -74,6 +75,7 @@ scores) and must only be pointed at a test environment.**
 | 11 | SIGKILL of the scoring worker in the middle of re-scoring a shift | resumed from the checkpoint, every sheet processed exactly once, none skipped |
 | 12 | scoring service and worker stopped before the publication minute | merit ranks 1..N in tie-break order, nothing visible before the minute, everything visible at it while scoring is down, wrong DOB looks like "not found", no double publication |
 | 13 | SMS vendor at 100/s silently dropping ~2%; notification worker crashed mid-run | every candidate reached, dropped SMS reached on WhatsApp and nobody else, at most one message per phone per channel, vendor never above its limit |
+| 15 | an offline centre syncs attendance hours late and out of order; a candidate marked absent has a sheet | older marks ignored, absent candidate's sheet flagged not scored, late "absent" pulls a scored sheet out, corrected "present" puts it back, re-sent batch changes nothing |
 | 17 | seat.allocated switched v1 -> v1+v2 -> v2 at runtime, with a v1-only consumer listening | the old consumer keeps working while both shapes flow, one card reissue per move despite two shapes, admit card and scoring agree with allocation, nothing dead-lettered |
 | 18 | the published merit list and its read model are deleted | rebuilt from scores, keys and dates of birth: identical to the published list, every lookup answers as before |
 

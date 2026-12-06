@@ -9,6 +9,8 @@ const TITLES: Record<Route, string> = {
   candidate: 'Candidate services',
   results: 'Results',
   verify: 'Admit card verification',
+  centre: 'Exam centre: attendance',
+  hub: 'Scanning hub: answer sheets',
   admin: 'Board control room',
 };
 

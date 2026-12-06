@@ -1,6 +1,6 @@
 // Shapes returned by the API (see docs/openapi.yaml).
 
-export type Role = 'candidate' | 'admin' | 'department' | 'hub';
+export type Role = 'candidate' | 'admin' | 'department' | 'hub' | 'centre';
 
 export interface Session {
   token: string;
@@ -79,6 +79,7 @@ export interface CardVerification {
   valid: boolean;
   status: string;
   version?: number;
+  applicationId?: string;
   name?: string;
   centre?: string;
   shift?: number;

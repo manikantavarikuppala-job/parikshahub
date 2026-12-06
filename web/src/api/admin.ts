@@ -48,6 +48,40 @@ export interface CampaignStats {
   messages: { channel: string; status: string; count: number }[];
 }
 
+export interface AnswerKey {
+  id: string;
+  shift: number;
+  version: number;
+  answers: string[][];
+  dropped: number[];
+  note: string;
+  createdAt: string;
+}
+
+export interface ReviewItem {
+  id: string;
+  batchId: string;
+  reviewReason: string | null;
+  receivedAt: string;
+}
+
+export interface ReviewSheet {
+  sheetId: string;
+  status: string;
+  reason: string | null;
+  applicationId: string | null;
+  shift: number | null;
+  scan: { applicationId: string; shift: number; readable: boolean; responses: (string | null)[] } | null;
+}
+
+export interface ObjectionQuestion {
+  shift: number;
+  question: number;
+  paid: number;
+  awaiting: number;
+  outcome: string | null;
+}
+
 export function adminApi(token: string) {
   const get = <T>(path: string) => request<T>(path, { token });
   const post = <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', token, body });
@@ -62,6 +96,16 @@ export function adminApi(token: string) {
     objectionStats: () => get<Record<string, number>>('/objections/stats'),
     resultsStatus: () => get<ResultsStatus>('/results/status'),
     publish: (revision: number, publishAt: string, reason?: string) => post('/results/publications', { revision, publishAt, ...(reason ? { reason } : {}) }),
+    currentKey: (shift: number) => get<AnswerKey | null>(`/keys/${shift}`),
+    publishKey: (shift: number, answers: string[][], dropped: number[], note: string) => post<{ version: number }>('/keys', { shift, answers, dropped, note }),
+    reviewQueue: () => get<ReviewItem[]>('/scores/review?limit=200'),
+    reviewSheet: (id: string) => get<ReviewSheet>(`/scores/review/${encodeURIComponent(id)}`),
+    scoreSheet: (id: string, applicationId: string, shift: number, responses: (string | null)[]) =>
+      post(`/scores/review/${encodeURIComponent(id)}`, { action: 'score', applicationId, shift, responses }),
+    voidSheet: (id: string) => post(`/scores/review/${encodeURIComponent(id)}`, { action: 'void' }),
+    objectionQuestions: () => get<ObjectionQuestion[]>('/objections/questions'),
+    decide: (shift: number, question: number, outcome: 'UPHELD' | 'REJECTED', note: string) =>
+      post<{ affected: number }>('/objections/decisions', { shift, question, outcome, note }),
     createCampaign: (topic: string, text: string) => post<{ total: number }>('/notifications/campaigns', { topic, text }),
     campaign: (topic: string) => get<CampaignStats>(`/notifications/campaigns/${encodeURIComponent(topic)}`),
   };

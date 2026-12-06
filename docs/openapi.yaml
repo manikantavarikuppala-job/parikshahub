@@ -445,8 +445,54 @@ paths:
       responses:
         '200': { description: Explanation }
 
+  /keys/{shift}:
+    get:
+      summary: Current (latest) answer key of a shift (admin)
+      parameters: [{ name: shift, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: 'Key: { id, shift, version, answers, dropped, note } or null' }
+  /scores/review/{sheetId}:
+    get:
+      summary: A sheet waiting for review, with its decoded scan if readable (admin)
+      parameters: [{ name: sheetId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: '{ sheetId, status, reason, applicationId, shift, scan }' }
+  /objections/questions:
+    get:
+      summary: Objections per question with paid counts and the decision, if any (admin)
+      responses:
+        '200': { description: List }
+
+  # ---------------- exam centres ----------------
+  /attendance/batch:
+    post:
+      summary: Sync attendance marks (centre). Late and out-of-order is fine; per candidate the latest marking time wins.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [centreCode, marks]
+              properties:
+                centreCode: { type: string }
+                marks:
+                  type: array
+                  items: { type: object, required: [applicationId, shift, status, recordedAt], properties: { applicationId: { type: string }, shift: { type: integer }, status: { type: string, enum: [PRESENT, ABSENT] }, recordedAt: { type: string, format: date-time } } }
+      responses:
+        '200': { description: '{ received, changed, sheetsFlagged, sheetsReleased }' }
+  /attendance:
+    get:
+      summary: Marks of a shift (centre, admin)
+      parameters: [{ name: shift, in: query, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: List }
+
   # ---------------- scanning hubs ----------------
   /scanning/batches:
+    get:
+      summary: Batches with received counts, newest first (hub)
+      responses:
+        '200': { description: '[{ batchId, hubId, expected, received, createdAt }]' }
     post:
       summary: Open a batch (hub; idempotent)
       requestBody:

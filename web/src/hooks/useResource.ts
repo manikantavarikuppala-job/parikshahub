@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * Loads data and exposes reload(). Errors are kept (not thrown) so a screen can show "not yet"
- * states, e.g. "results are not published yet" (403) as a normal message.
+ * states, e.g. "results are not published yet" (403) as a normal message. Reloads when `deps` change.
  */
-export function useResource<T>(loader: () => Promise<T>) {
+export function useResource<T>(loader: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -25,7 +25,7 @@ export function useResource<T>(loader: () => Promise<T>) {
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, ...deps]);
 
   return { data, error, loading, reload };
 }

@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 
-// A tiny hash router: five screens don't justify a routing library.
+// A tiny hash router: a handful of screens don't justify a routing library.
 
-export type Route = 'home' | 'candidate' | 'results' | 'verify' | 'admin';
+export type Route = 'home' | 'candidate' | 'results' | 'verify' | 'centre' | 'hub' | 'admin';
 
 export const ROUTES: { id: Route; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'candidate', label: 'Apply / Candidate login' },
   { id: 'results', label: 'Results' },
   { id: 'verify', label: 'Verify admit card' },
+  { id: 'centre', label: 'Exam centre' },
+  { id: 'hub', label: 'Scanning hub' },
   { id: 'admin', label: 'Board login' },
 ];
 
