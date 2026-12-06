@@ -14,25 +14,32 @@ export function AuthPanel({ onLogin }: { onLogin: (s: Session) => void }) {
   const [phoneOtp, setPhoneOtp] = useState('');
   const [emailOtp, setEmailOtp] = useState('');
   const [codesSent, setCodesSent] = useState(false);
+  const [demoCodes, setDemoCodes] = useState<OtpStart['demoCodes'] | null>(null);
   const { busy, feedback, setFeedback, run } = useAction();
 
   const switchTo = (m: Mode) => {
     setMode(m);
     setCodesSent(false);
+    setDemoCodes(null);
+    setPhoneOtp('');
+    setEmailOtp('');
     setFeedback(null);
   };
 
-  const fillDemoCodes = (r: OtpStart) => {
-    if (!r.demoCodes) return 'Codes sent.';
-    setPhoneOtp(r.demoCodes.phone ?? '');
-    setEmailOtp(r.demoCodes.email ?? '');
-    return 'Demo: SMS and email are simulated, so the codes have been filled in for you.';
+  /** Demo environments return the simulated SMS/email codes: show them and fill them in. */
+  const applyDemoCodes = (r: OtpStart) => {
+    if (!r.demoCodes) return 'Codes sent. Enter them below.';
+    setDemoCodes(r.demoCodes);
+    if (r.demoCodes.phone) setPhoneOtp(r.demoCodes.phone);
+    if (r.demoCodes.email) setEmailOtp(r.demoCodes.email);
+    if (mode === 'login' && !r.demoCodes.phone) return 'No code was sent: this number is not registered yet. Use Register first.';
+    return 'Demo: SMS and email are simulated, so the codes are shown below and filled in.';
   };
 
   const sendCodes = () => run(async () => {
     const r = mode === 'register' ? await authApi.registerStart(phone, email) : await authApi.loginStart(phone);
     setCodesSent(true);
-    return fillDemoCodes(r);
+    return applyDemoCodes(r);
   });
 
   const verify = () => run(async () => {
@@ -65,6 +72,13 @@ export function AuthPanel({ onLogin }: { onLogin: (s: Session) => void }) {
         {!codesSent && <Button busy={busy} onClick={sendCodes}>{mode === 'register' ? 'Send codes' : 'Send code'}</Button>}
         {codesSent && (
           <>
+            {demoCodes && (demoCodes.phone || demoCodes.email) && (
+              <div className="demo-codes" role="status">
+                <span>Demo inbox</span>
+                {demoCodes.phone && <span>SMS code: <strong>{demoCodes.phone}</strong></span>}
+                {demoCodes.email && <span>Email code: <strong>{demoCodes.email}</strong></span>}
+              </div>
+            )}
             <div className="form-grid">
               <Field label="Code sent by SMS"><Input inputMode="numeric" maxLength={6} value={phoneOtp} onChange={(e) => setPhoneOtp(e.target.value)} /></Field>
               {mode === 'register' && <Field label="Code sent by email"><Input inputMode="numeric" maxLength={6} value={emailOtp} onChange={(e) => setEmailOtp(e.target.value)} /></Field>}

@@ -31,7 +31,7 @@ From the "what we heard" notes and last year's failures:
 
 | Conflict / question | Decision |
 |---|---|
-| **"Everyone at once, exact minute" vs SMS at 100/s.** 9 lakh SMS at 100/s take 2.5 hours, not 30 minutes. | (Not built yet.) The website is the channel that is live at the minute for everyone; SMS + WhatsApp share the notification load in parallel within their limits; cost trade-off goes in operations. |
+| **"Everyone at once, exact minute" vs SMS at 100/s.** 9 lakh SMS at 100/s take 2.5 hours, not 30 minutes. | The website (results read model) is the channel that is live at the minute for everyone. SMS follows at the vendor's pace (about 2.8 hours at 90% of the limit); WhatsApp is used only for SMS that were not delivered. Meeting 30 minutes needs more SMS capacity or WhatsApp for all, a cost decision for the board (see operations). |
 | **Callback vs status query disagree.** | The provider's status query is the source of truth. A reconciler re-checks orders still CREATED and recent FAILED ones; a success always wins over a failure; PAID never moves back. |
 | **Two different orders both captured for one application.** | The second becomes REFUND_PENDING and is refunded with a fixed idempotency key (refund-<orderId>), so retries can't refund twice. |
 | **"Fair" allocation vs application time.** | Preference rounds: everyone's 1st choice is tried (in application-time order) before anyone's 2nd choice, then 3rd, then any district with space. Ties in time are broken by application id. |
@@ -189,6 +189,16 @@ the vendor's 100/s; our row id is the vendor's idempotency key. Silent drops are
 delivery receipts and only those candidates get a WhatsApp message (the cost lever). A broker queue was
 not used here because the state per message (sent, receipt, fallback) has to be queried anyway.
 
+**ADR-8e Changing an event's shape.** Event contracts live in `src/shared/contracts`, with a tolerant
+reader that turns every version into one internal shape. The producer's versions are a runtime switch
+(Redis flag): v1 → v1 and v2 side by side → v2. Consumers are upgraded to read both before the
+producer changes; old v1-only consumers keep working while both are published; publishing both is
+harmless because handlers are idempotent on content (the same seat twice changes nothing).
+
+**ADR-8f History is enough to rebuild.** Scores per sheet and key, versioned keys, dates of birth and
+each normalisation's exact key ids are kept forever. A merit list can be recomputed from them and
+compared by hash; scores are summed in a fixed order so floating-point results are identical.
+
 **ADR-9 Only the gateway knows JWTs.** Services trust identity headers only with the internal token,
 and they are not published outside the Docker network. A token version in Redis lets a phone change
 revoke all older tokens with one lookup per request.
@@ -235,8 +245,8 @@ every service with a different entry command.
 | 14 | Corrected revision to departments | Not built | |
 | 15 | Late, out-of-order attendance | Not built | |
 | 16 | Corrupt image | **Pass** | runner scenario 7 (dead-lettered, moved to review, rest unaffected) |
-| 17 | Event shape change | Partial | every event type is versioned (`*.v1`); no v2 consumer demonstrated |
-| 18 | Rebuild merit list from history | Not built | |
+| 17 | Event shape change | **Pass** | scenario runner: seat.allocated moved v1 → v1+v2 → v2 with a runtime switch; a v1-only consumer kept working while both were published; one reissue per candidate despite two shapes; admit card and scoring agree with allocation for everyone |
+| 18 | Rebuild merit list from history | **Pass** | scenario runner: the published merit list and its read model were deleted; the rebuild from scores, keys and dates of birth was byte-for-byte identical, and every lookup answered as before |
 
 ## 8. Tests
 
@@ -246,16 +256,17 @@ every service with a different entry command.
   normalisation, including the SD = 0 and rounding cases.
 - **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
   faults (simulator switches, SIGKILL or stop through the Docker socket, broken/duplicate uploads,
-  corrupt images) and audits invariants directly in each service's database. Scenarios 1, 2, 3, 4, 5,
-  7, 10, 11 and 12 (62 checks) pass with `--seed demo`.
+  corrupt images) and audits invariants directly in each service's database. 13 scenarios, 93 checks:
+  1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 17 and 18. The last full run passed 92 of 93; the failure (SMS
+  sent in a burst at a clock-second boundary, see below) was fixed and scenario 13 passed again.
 - **Load test** (`src/loadtest/results.ts`): closed-loop virtual users against result lookups; reports
   throughput, status counts and p50/p95/p99 latency. Numbers are in [operations.md](operations.md).
 
 ## 9. Known bugs, gaps and trade-offs
 
-- Not built: department webhooks (14), late attendance (15), an event v2 consumer (17), merit list
-  rebuild (18). Centre cancellations and results don't trigger campaigns automatically yet: an admin
-  starts a notification campaign per topic.
+- Not built: department webhooks for corrected revisions (14) and late, out-of-order attendance (15).
+  Centre cancellations and results don't trigger campaigns automatically yet: an admin starts a
+  notification campaign per topic.
 - A phone number changed after confirmation is not yet propagated to the notification service.
 - The web portal (React + Vite) covers every flow (candidate journey, result lookup, QR verification,
   admin control room) but has had no accessibility audit, translations or end-to-end UI tests.
@@ -303,4 +314,7 @@ runner, which audits the databases directly. The runner found real bugs that wer
   payments: every order still ended PAID through the reconciler, but late, so the webhook limit was
   raised (the signature is what makes those calls trustworthy);
 - the refund reconciler handled 100 refunds per 5 s tick, too slow for thousands of upheld objections;
-  a full batch now triggers the next tick immediately.
+  a full batch now triggers the next tick immediately;
+- SMS rate limiting counted per clock second, so requests taken at the end of a second landed at the
+  vendor in the next one and 100 were refused (they were retried and delivered); sending is now spread
+  over 100 ms slots with 10% headroom.

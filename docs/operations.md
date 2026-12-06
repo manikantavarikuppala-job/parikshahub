@@ -64,6 +64,18 @@ extrapolations and say so.
 - Re-scoring after a key revision is chunked (500 sheets per transaction); 844 sheets of a shift in under
   a few seconds (measured).
 
+## Notifications
+
+- **Measured:** 3,000 candidates notified in 54 s with the SMS vendor at 100/s and ~2.5% silent drops:
+  every candidate reached, dropped ones on WhatsApp only, never more than one message per phone per
+  channel, zero rate-limit rejections, the sending worker crashed mid-run.
+- We send at 90% of the vendor's limit in 100 ms slots, so 9 lakh SMS take about **2.8 hours**. The
+  brief's "9 lakh notifications within 30 minutes" is not possible through one 100/s vendor; the website
+  is live for everyone at the minute, and SMS follows (see the conflict in solution.md). Reaching 30
+  minutes would need about six SMS vendor accounts in parallel, or WhatsApp for everyone (cost).
+- **What breaks first:** the vendor limit itself. Watch "awaiting receipt" counts; a rising WhatsApp
+  share means the SMS vendor is dropping more than usual.
+
 ## How queues drain, and what to do with dead letters
 
 - Every queue has a `.retry` queue (2 s) and a `.dlq`. Watch queue depth and DLQ depth in the RabbitMQ UI

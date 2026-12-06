@@ -34,6 +34,12 @@
 | `objection.upheld.v1` | scoring | payment (`payment.refund-requests`) | `purpose` (OBJECTION_FEE), `referenceId` (objection id), `reason`. The payment service creates at most one refund per order and performs it with a fixed idempotency key |
 | `application.photo_updated.v1` | application | admitcard (`admitcard.events`) | `applicationId`, `photoKey`, `photoVersion` (consumers ignore a version not newer than what they have) |
 | `seat.allocated.v1` | allocation | admitcard (`admitcard.events`), scoring (`scoring.candidates`) | `applicationId`, `centreId`, `centreCode`, `centreName`, `district`, `shift`, `seatNo`, `scribeSeatNo`, `groundFloor`, `runId` |
+| `seat.allocated.v2` | allocation (when switched on) | admitcard, scoring (same queues; both versions are read) | `applicationId`, `runId`, `seat: { centre: { id, code, name, district }, shift, number, scribeNumber, groundFloor }` |
+
+**Changing a shape (seat.allocated v1 → v2):** contracts and the tolerant reader are in
+`src/shared/contracts/seatAllocated.ts`. Which versions allocation publishes is a runtime switch, the
+Redis key `flags:seat.allocated.versions` (`v1`, `v1,v2` or `v2`; default from `SEAT_EVENT_VERSIONS`).
+Order: upgrade consumers to read both → publish both → retire v1-only consumers → publish v2 only.
 | `scoring.normalised.v1` | scoring | results (`results.normalised`) | `runId`, `version`, `keyIds[]`. The results service then pages through `GET /internal/merit/{version}` and fills its read model before anyone can see it |
 
 ### Job requests (also through the outbox)

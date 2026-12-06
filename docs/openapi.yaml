@@ -360,6 +360,12 @@ paths:
         content: { application/json: { schema: { type: object, required: [applicationId, shift, responses], properties: { applicationId: { type: string }, shift: { type: integer }, responses: { type: array, minItems: 150, maxItems: 150, items: { type: [string, 'null'], enum: [A, B, C, D, null] } } } } } }
       responses:
         '200': { description: Resolved }
+  /scores/merit/{version}/rebuild:
+    post:
+      summary: Rebuild a normalisation version's merit list from history (admin). Compares by hash, or restores it if deleted.
+      parameters: [{ name: version, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: '{ version, rows, rebuiltHash, storedHash, matches, restored }' }
   /scores/normalise:
     post:
       summary: Normalise now if safe (admin). Answers WAITING with the reason otherwise.

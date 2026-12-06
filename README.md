@@ -54,7 +54,7 @@ curl -s localhost:8080/api/allocation/demand -H "Authorization: Bearer $TOKEN"
 docker compose run --rm tools npx vitest run
 
 # Scenario runner: drives the running system, injects faults, audits every invariant in the databases
-docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 9 10 11 12 13 --seed demo --size 2000
+docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 9 10 11 12 13 17 18 --seed demo --size 2000
 ```
 
 The runner prints PASS/FAIL per check and exits non-zero on any failure. The same `--seed` gives the
@@ -74,6 +74,8 @@ scores) and must only be pointed at a test environment.**
 | 11 | SIGKILL of the scoring worker in the middle of re-scoring a shift | resumed from the checkpoint, every sheet processed exactly once, none skipped |
 | 12 | scoring service and worker stopped before the publication minute | merit ranks 1..N in tie-break order, nothing visible before the minute, everything visible at it while scoring is down, wrong DOB looks like "not found", no double publication |
 | 13 | SMS vendor at 100/s silently dropping ~2%; notification worker crashed mid-run | every candidate reached, dropped SMS reached on WhatsApp and nobody else, at most one message per phone per channel, vendor never above its limit |
+| 17 | seat.allocated switched v1 -> v1+v2 -> v2 at runtime, with a v1-only consumer listening | the old consumer keeps working while both shapes flow, one card reissue per move despite two shapes, admit card and scoring agree with allocation, nothing dead-lettered |
+| 18 | the published merit list and its read model are deleted | rebuilt from scores, keys and dates of birth: identical to the published list, every lookup answers as before |
 
 Load test for result lookups (after scenario 12 has published results):
 
