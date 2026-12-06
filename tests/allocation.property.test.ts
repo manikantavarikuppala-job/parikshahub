@@ -7,12 +7,14 @@ import { hashResult } from '../src/services/allocation/domain/hashing';
 // (including equal application times and impossible preferences) and checks the invariants on each.
 
 const DISTRICTS = [1, 2, 3, 4];
+/** true about once in n draws */
+const rarely = (n: number) => fc.integer({ min: 1, max: n }).map((x) => x === 1);
 
 const centreArb = fc.record({
   district: fc.constantFrom(...DISTRICTS),
   seatsPerShift: fc.integer({ min: 2, max: 8 }),
   groundShare: fc.double({ min: 0, max: 1, noNaN: true }),
-  cancelled: fc.boolean({ freq: 6 }),
+  cancelled: rarely(6),
 });
 
 const centresArb = fc.array(centreArb, { minLength: 1, maxLength: 6 }).map((list): CentreInput[] =>
@@ -27,8 +29,8 @@ const centresArb = fc.array(centreArb, { minLength: 1, maxLength: 6 }).map((list
 
 const candidateArb = fc.record({
   districts: fc.shuffledSubarray([...DISTRICTS, 5], { minLength: 3, maxLength: 3 }), // 5 has no centres
-  needsAccessibility: fc.boolean({ freq: 5 }),
-  needsScribe: fc.boolean({ freq: 10 }),
+  needsAccessibility: rarely(5),
+  needsScribe: rarely(10),
   minute: fc.integer({ min: 0, max: 20 }), // few distinct times -> plenty of ties
 });
 

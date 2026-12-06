@@ -1,9 +1,89 @@
-# One command starts everything: docker compose up --build
+# One command starts everything:  docker compose up --build
+# Scale any worker:                docker compose up -d --scale allocation-worker=3
+# Kill a component to see recovery: docker compose kill allocation-worker   (it restarts by itself)
 name: parikshahub
 
-x-pg: &pg postgres://ph:ph@postgres:5432
+x-app: &app
+  build: .
+  image: parikshahub-app
+  restart: unless-stopped
+  environment: &app-env
+    NODE_ENV: development # test controls on (seed data, simulators' fault switches); never in production
+    RABBIT_URL: amqp://ph:ph@rabbitmq:5672
+    REDIS_URL: redis://redis:6379
+    S3_ENDPOINT: http://objectstore:9000
+    APPLICATION_DATABASE_URL: postgres://ph:ph@postgres:5432/application
+    PAYMENT_DATABASE_URL: postgres://ph:ph@postgres:5432/payment
+    ALLOCATION_DATABASE_URL: postgres://ph:ph@postgres:5432/allocation
+    ADMITCARD_DATABASE_URL: postgres://ph:ph@postgres:5432/admitcard
+    SCORING_DATABASE_URL: postgres://ph:ph@postgres:5432/scoring
+    APPLICATION_URL: http://application:3000
+    PAYMENT_URL: http://payment:3000
+    ALLOCATION_URL: http://allocation:3000
+    ADMITCARD_URL: http://admitcard:3000
+    SCORING_URL: http://scoring:3000
+    GATEWAY_SIM_URL: http://payment-sim:3000
+    GATEWAY_SIM_PUBLIC_URL: http://localhost:4100
+    PUBLIC_API_URL: http://gateway:3000
+    PORT: "3000"
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 3s
+    timeout: 3s
+    retries: 40
+  depends_on: &infra
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    objectstore: { condition: service_started }
+
+x-worker: &worker
+  build: .
+  image: parikshahub-app
+  restart: unless-stopped
+  environment:
+    <<: *app-env
 
 services:
+  # ---------- public entry point ----------
+  gateway:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: gateway }
+    command: ["node", "--import", "tsx", "src/gateway/main.ts"]
+    ports: ["8080:3000"]
+
+  # ---------- services (internal network only) ----------
+  application:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: application }
+    command: ["sh", "-c", "npx prisma migrate deploy --config prisma/application.config.ts && exec node --import tsx src/services/application/main.ts"]
+
+  payment:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: payment }
+    command: ["sh", "-c", "npx prisma migrate deploy --config prisma/payment.config.ts && exec node --import tsx src/services/payment/main.ts"]
+
+  allocation:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: allocation }
+    command: ["sh", "-c", "npx prisma migrate deploy --config prisma/allocation.config.ts && exec node --import tsx src/services/allocation/main.ts"]
+
+  # ---------- workers ----------
+  allocation-worker:
+    <<: *worker
+    environment: { <<: *app-env, SERVICE_NAME: allocation-worker }
+    command: ["node", "--import", "tsx", "src/services/allocation/worker.ts"]
+    depends_on:
+      allocation: { condition: service_healthy } # its database is migrated by the allocation service
+
+  # ---------- simulators (stand-ins for third parties) ----------
+  payment-sim:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: payment-sim }
+    command: ["node", "--import", "tsx", "src/simulators/paymentGateway/main.ts"]
+    ports: ["4100:3000"] # the candidate's browser opens the checkout page
+    depends_on: {}
+
   # ---------- infrastructure ----------
   postgres:
     image: postgres:17-alpine
@@ -22,7 +102,10 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
-    ports: ["5672:5672", "15672:15672"]   # 15672 = web UI (guest / guest)
+    environment:
+      RABBITMQ_DEFAULT_USER: ph # the built-in guest user only works from localhost
+      RABBITMQ_DEFAULT_PASS: ph
+    ports: ["5672:5672", "15672:15672"] # 15672 = management UI
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -42,7 +125,7 @@ services:
     environment:
       RUSTFS_ACCESS_KEY: ph-access
       RUSTFS_SECRET_KEY: ph-secret-key
-    ports: ["9000:9000", "9001:9001"]   # 9001 = web console
+    ports: ["9000:9000", "9001:9001"] # 9001 = web console
     volumes: [objdata:/data]
 
 volumes:

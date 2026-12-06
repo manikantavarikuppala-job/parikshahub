@@ -8,7 +8,8 @@ export class SimulatorProvider implements PaymentProvider {
   readonly name = 'simulator';
 
   constructor(
-    private readonly baseUrl: string,
+    private readonly baseUrl: string, // API address, as this service reaches it (internal network)
+    private readonly publicUrl: string, // checkout address, as the candidate's browser reaches it
     private readonly webhookSecret: string,
     private readonly breaker: CircuitBreaker,
   ) {}
@@ -24,7 +25,7 @@ export class SimulatorProvider implements PaymentProvider {
   }
 
   checkoutUrl(providerOrderId: string): string {
-    return `${this.baseUrl}/checkout/${providerOrderId}`;
+    return `${this.publicUrl}/checkout/${providerOrderId}`;
   }
 
   verifyWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): boolean {

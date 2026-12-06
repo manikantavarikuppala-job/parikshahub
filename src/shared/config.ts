@@ -14,7 +14,7 @@ export const config = {
   // Test-only endpoints (move the clock, flip simulator faults). Never on in production.
   testControls: env.NODE_ENV !== 'production',
 
-  rabbitUrl: env.RABBIT_URL ?? 'amqp://guest:guest@localhost:5672',
+  rabbitUrl: env.RABBIT_URL ?? 'amqp://ph:ph@localhost:5672',
   redisUrl: env.REDIS_URL ?? 'redis://localhost:6379',
   s3: {
     endpoint: env.S3_ENDPOINT ?? 'http://localhost:9000',

@@ -23,6 +23,7 @@ async function main() {
 
   const provider = new SimulatorProvider(
     process.env.GATEWAY_SIM_URL ?? 'http://localhost:4100',
+    process.env.GATEWAY_SIM_PUBLIC_URL ?? 'http://localhost:4100',
     process.env.PROVIDER_WEBHOOK_SECRET ?? 'sim-webhook-secret',
     new CircuitBreaker('payment-provider'),
   );
