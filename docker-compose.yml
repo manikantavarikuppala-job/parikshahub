@@ -24,7 +24,8 @@ x-app: &app
     SCORING_URL: http://scoring:3000
     GATEWAY_SIM_URL: http://payment-sim:3000
     GATEWAY_SIM_PUBLIC_URL: http://localhost:4100
-    PUBLIC_API_URL: http://gateway:3000
+    PUBLIC_API_URL: http://gateway:3000 # how the payment simulator reaches our webhook
+    PUBLIC_BASE_URL: http://localhost:8080 # what people see (QR codes on admit cards)
     PORT: "3000"
   healthcheck:
     test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -68,7 +69,19 @@ services:
     environment: { <<: *app-env, SERVICE_NAME: allocation }
     command: ["sh", "-c", "npx prisma migrate deploy --config prisma/allocation.config.ts && exec node --import tsx src/services/allocation/main.ts"]
 
+  admitcard:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: admitcard }
+    command: ["sh", "-c", "npx prisma migrate deploy --config prisma/admitcard.config.ts && exec node --import tsx src/services/admitcard/main.ts"]
+
   # ---------- workers ----------
+  admitcard-worker:
+    <<: *worker
+    environment: { <<: *app-env, SERVICE_NAME: admitcard-worker }
+    command: ["node", "--import", "tsx", "src/services/admitcard/worker.ts"]
+    depends_on:
+      admitcard: { condition: service_healthy }
+
   allocation-worker:
     <<: *worker
     environment: { <<: *app-env, SERVICE_NAME: allocation-worker }

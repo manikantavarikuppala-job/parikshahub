@@ -3,9 +3,9 @@ import { config } from '../config';
 import { currentTraceId, logger, withTrace } from '../logger';
 
 // Topology
-//  - "events" topic exchange carries domain events ("payment.succeeded.v1" ...). The version is part of
-//    the type, so old and new shapes can flow side by side. Each consumer has its own queue.
-//  - Job queues ("admitcard.generate" ...) carry work for workers, sent straight to the queue.
+//  - "events" topic exchange carries everything: domain events ("payment.succeeded.v1") and job requests
+//    ("admitcard.generate.urgent.v1"), always published from a service's outbox. The version is part of
+//    the type, so old and new shapes can flow side by side. Each consumer/worker type has its own queue.
 //  - Every queue Q also gets Q.retry (waits, then dead-letters back to Q) and Q.dlq (gave up, needs a human).
 export const EVENTS_EXCHANGE = 'events';
 
@@ -17,10 +17,6 @@ export interface Message<T = unknown> {
 
 export interface EventPublisher {
   publish(msg: Message, traceId?: string): Promise<void>;
-}
-
-export interface JobQueue {
-  send(queue: string, msg: Message, priority?: number): Promise<void>;
 }
 
 export interface Delivery<T = any> extends Message<T> {
@@ -35,7 +31,7 @@ export interface ConsumeOptions {
   prefetch?: number; // max unacked messages this consumer holds at once
 }
 
-export class RabbitBus implements EventPublisher, JobQueue {
+export class RabbitBus implements EventPublisher {
   private conn?: ChannelModel;
   private confirmCh?: ConfirmChannel;
   private readonly declared = new Set<string>(); // queues already declared by this process
@@ -77,22 +73,6 @@ export class RabbitBus implements EventPublisher, JobQueue {
         type: msg.type,
         contentType: 'application/json',
         headers: { 'x-trace-id': traceId },
-      }, (err) => (err ? reject(err) : resolve()));
-    });
-  }
-
-  /** Send a job to a work queue. Priority 0-10: an urgent reissue jumps ahead of a bulk run. */
-  async send(queue: string, msg: Message, priority = 0): Promise<void> {
-    const ch = this.channel();
-    await this.declare(ch, queue);
-    await new Promise<void>((resolve, reject) => {
-      ch.sendToQueue(queue, Buffer.from(JSON.stringify(msg.payload)), {
-        persistent: true,
-        messageId: msg.messageId,
-        type: msg.type,
-        priority,
-        contentType: 'application/json',
-        headers: { 'x-trace-id': currentTraceId() },
       }, (err) => (err ? reject(err) : resolve()));
     });
   }
@@ -163,7 +143,7 @@ export class RabbitBus implements EventPublisher, JobQueue {
         },
       }),
       ch.assertQueue(`${queue}.dlq`, { durable: true }),
-      ch.assertQueue(queue, { durable: true, arguments: { 'x-max-priority': 10 } }),
+      ch.assertQueue(queue, { durable: true }),
     ]);
     this.declared.add(queue);
   }

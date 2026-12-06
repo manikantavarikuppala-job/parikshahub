@@ -122,6 +122,7 @@ export class ApplicationService {
     if (!app) return; // already confirmed, or not submitted
     await addToOutbox(tx, APPLICATION_CONFIRMED, {
       applicationId: app.id,
+      userId: app.userId, // lets the admit card service find "my card" for a logged-in candidate
       name: app.name,
       dob: app.dob?.toISOString().slice(0, 10),
       districts: app.districts,
