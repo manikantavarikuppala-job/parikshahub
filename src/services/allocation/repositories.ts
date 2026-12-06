@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AllocationRun, Prisma, PrismaClient, SeatAllocation } from '../../generated/allocation/client';
 import { currentTraceId } from '../../shared/logger';
-import type { AllocationResult, CandidateInput, CentreInput } from './domain/allocate';
+import type { AllocationResult, CandidateInput, CentreInput, Move, SlotUsage, Unplaced } from './domain/allocate';
 
 export type Tx = Prisma.TransactionClient;
 
@@ -114,6 +114,55 @@ export class AllocationRepository {
         data: payloads.slice(i, i + CHUNK).map((payload) => ({ id: randomUUID(), type, payload, traceId })),
       });
     }
+  }
+
+  /** Marks a centre cancelled; false if it doesn't exist or already was. */
+  async cancelCentre(tx: Tx, centreId: string): Promise<boolean> {
+    const { count } = await tx.centre.updateMany({ where: { id: centreId, cancelled: false }, data: { cancelled: true } });
+    return count === 1;
+  }
+
+  centres(tx: Tx): Promise<(CentreInput & { name: string })[]> {
+    return tx.centre.findMany();
+  }
+
+  /** Candidates seated in a centre, with what re-seating needs (current district and shift, preferences). */
+  async seatedIn(tx: Tx, centreId: string): Promise<(CandidateInput & { district: number; shift: number })[]> {
+    const rows = await tx.$queryRaw<{ application_id: string; districts: number[]; needs_accessibility: boolean; needs_scribe: boolean; submitted_at: Date; district: number; shift: number }[]>`
+      SELECT c.application_id, c.districts, c.needs_accessibility, c.needs_scribe, c.submitted_at, ce.district, s.shift
+      FROM seat_allocations s JOIN candidates c USING (application_id) JOIN centres ce ON ce.id = s.centre_id
+      WHERE s.centre_id = ${centreId}`;
+    return rows.map((r) => ({
+      applicationId: r.application_id, districts: r.districts, needsAccessibility: r.needs_accessibility,
+      needsScribe: r.needs_scribe, submittedAt: r.submitted_at, district: r.district, shift: r.shift,
+    }));
+  }
+
+  /** Highest seat number used per centre, shift and floor (one aggregate query, one row per slot). */
+  slotUsage(tx: Tx): Promise<SlotUsage[]> {
+    return tx.$queryRaw<SlotUsage[]>`
+      SELECT centre_id AS "centreId", shift, ground_floor AS "groundFloor", MAX(COALESCE(scribe_seat_no, seat_no))::int AS "maxSeatNo"
+      FROM seat_allocations GROUP BY centre_id, shift, ground_floor`;
+  }
+
+  /** Moves the given candidates in one statement (unnest of arrays), whatever their number. */
+  async applyMoves(tx: Tx, moves: Move[], runId: string): Promise<void> {
+    if (moves.length === 0) return;
+    await tx.$executeRaw`
+      UPDATE seat_allocations s SET centre_id = m.centre_id, shift = m.shift, seat_no = m.seat_no,
+        scribe_seat_no = m.scribe_seat_no, ground_floor = m.ground_floor, run_id = ${runId}
+      FROM unnest(${moves.map((m) => m.applicationId)}::text[], ${moves.map((m) => m.centreId)}::text[],
+                  ${moves.map((m) => m.shift)}::int[], ${moves.map((m) => m.seatNo)}::int[],
+                  ${moves.map((m) => m.scribeSeatNo)}::int[], ${moves.map((m) => m.groundFloor)}::bool[])
+        AS m(application_id, centre_id, shift, seat_no, scribe_seat_no, ground_floor)
+      WHERE s.application_id = m.application_id`;
+  }
+
+  /** Candidates who could not be re-seated lose the seat in the cancelled centre and are listed. */
+  async unseat(tx: Tx, unplaced: Unplaced[], runId: string): Promise<void> {
+    if (unplaced.length === 0) return;
+    await tx.seatAllocation.deleteMany({ where: { applicationId: { in: unplaced.map((u) => u.applicationId) } } });
+    await tx.unallocated.createMany({ data: unplaced.map((u) => ({ ...u, runId })), skipDuplicates: true });
   }
 
   seatOf(applicationId: string): Promise<SeatAllocation | null> {

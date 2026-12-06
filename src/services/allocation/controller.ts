@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import type { AllocationService } from './domain/AllocationService';
-import { applicationIdSchema, runIdSchema, runRequestSchema, seedSchema } from './validators';
+import { applicationIdSchema, centreIdSchema, runIdSchema, runRequestSchema, seedSchema } from './validators';
 
 /** HTTP only: validate, call the service, shape the response. */
 export class AllocationController {
@@ -21,6 +21,10 @@ export class AllocationController {
 
   seatOf = async (req: Request, res: Response) => {
     res.json(await this.service.seatOf(applicationIdSchema.parse(req.params).applicationId));
+  };
+
+  cancelCentre = async (req: Request, res: Response) => {
+    res.json(await this.service.cancelCentre(centreIdSchema.parse(req.params).centreId));
   };
 
   seedCentres = async (req: Request, res: Response) => {

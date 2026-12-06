@@ -152,6 +152,81 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else map.set(key, [value]);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Centre cancelled: move ONLY its candidates, without touching anyone else's seat.
+
+/** Highest seat number already used in a centre-shift, separately for ground-floor and upper seats. */
+export interface SlotUsage {
+  centreId: string;
+  shift: number;
+  groundFloor: boolean;
+  maxSeatNo: number;
+}
+
+export type MoveKind = 'SAME_DISTRICT_SAME_SHIFT' | 'SAME_DISTRICT_OTHER_SHIFT' | 'PREFERRED_DISTRICT' | 'ANY_DISTRICT';
+
+export interface Move extends Seat {
+  kind: MoveKind;
+}
+
+/**
+ * Re-seats the candidates of a cancelled centre. Existing seats are never moved: new seats are taken
+ * after the highest number already used in each slot (allocation numbers seats consecutively).
+ * Order of preference for each candidate (in application-time order): same district and shift,
+ * same district other shift, their preferred districts, any district. Accessibility needs stay hard.
+ * O(P * S) for P displaced candidates and S open slots: P is one centre's worth (at most ~3,600).
+ */
+export function relocate(
+  displaced: (CandidateInput & { district: number; shift: number })[],
+  centres: CentreInput[],
+  usage: SlotUsage[],
+): { moves: Move[]; unplaced: Unplaced[] } {
+  const used = new Map(usage.map((u) => [`${u.centreId}|${u.shift}|${u.groundFloor}`, u.maxSeatNo]));
+  const open = centres.filter((c) => !c.cancelled).sort((a, b) => a.district - b.district || (a.code < b.code ? -1 : 1));
+  const slots: (Slot & { district: number })[] = [];
+  for (const c of open) {
+    for (const shift of SHIFTS) {
+      const groundUsed = used.get(`${c.id}|${shift}|true`) ?? 0;
+      const upperUsed = used.get(`${c.id}|${shift}|false`) ?? c.groundFloorSeats;
+      slots.push({ centreId: c.id, shift, groundFloor: true, district: c.district, nextSeatNo: groundUsed + 1, free: c.groundFloorSeats - groundUsed });
+      slots.push({ centreId: c.id, shift, groundFloor: false, district: c.district, nextSeatNo: upperUsed + 1, free: c.seatsPerShift - upperUsed });
+    }
+  }
+  const districts = [...new Set(open.map((c) => c.district))];
+
+  const moves: Move[] = [];
+  const unplaced: Unplaced[] = [];
+  for (const c of [...displaced].sort(byApplicationTime)) {
+    const n = seatsNeeded(c);
+    const ground = needsGroundFloor(c);
+    // Accessibility candidates only on the ground floor; others prefer upper seats, then leftover ground.
+    const fits = (s: (typeof slots)[number]) => s.free >= n && (!ground || s.groundFloor);
+    const pick = (pred: (s: (typeof slots)[number]) => boolean) =>
+      slots.find((s) => pred(s) && fits(s) && !s.groundFloor) ?? slots.find((s) => pred(s) && fits(s));
+    const tries: [MoveKind, (s: (typeof slots)[number]) => boolean][] = [
+      ['SAME_DISTRICT_SAME_SHIFT', (s) => s.district === c.district && s.shift === c.shift],
+      ['SAME_DISTRICT_OTHER_SHIFT', (s) => s.district === c.district],
+      ...c.districts.map((d): [MoveKind, (s: (typeof slots)[number]) => boolean] => ['PREFERRED_DISTRICT', (s) => s.district === d]),
+      ['ANY_DISTRICT', (s) => districts.includes(s.district)],
+    ];
+    let placed = false;
+    for (const [kind, pred] of tries) {
+      const slot = pick(pred);
+      if (!slot) continue;
+      moves.push({
+        applicationId: c.applicationId, centreId: slot.centreId, shift: slot.shift, seatNo: slot.nextSeatNo,
+        scribeSeatNo: n === 2 ? slot.nextSeatNo + 1 : null, groundFloor: slot.groundFloor, kind,
+      });
+      slot.nextSeatNo += n;
+      slot.free -= n;
+      placed = true;
+      break;
+    }
+    if (!placed) unplaced.push({ applicationId: c.applicationId, reason: ground ? 'NO_ACCESSIBLE_SEAT' : 'NO_SEAT' });
+  }
+  return { moves, unplaced };
+}
+
 export interface Demand {
   candidates: number;
   seatsNeeded: number;

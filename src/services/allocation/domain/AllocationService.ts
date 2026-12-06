@@ -3,7 +3,7 @@ import type { Clock } from '../../../shared/clock';
 import { conflict, notFound } from '../../../shared/http/errors';
 import { logger } from '../../../shared/logger';
 import type { AllocationRepository, Tx } from '../repositories';
-import { allocate, demandReport, type Demand } from './allocate';
+import { allocate, demandReport, relocate, type Demand } from './allocate';
 import { demoCentres } from './demoCentres';
 import { hashInput, hashResult } from './hashing';
 
@@ -106,6 +106,41 @@ export class AllocationService {
     }, 10 * 60_000);
     if (result.unplaced.length) logger.error('ALERT candidates without a seat', { runId, count: result.unplaced.length });
     logger.info('allocation committed', { runId, allocated: result.seats.length, unallocated: result.unplaced.length });
+  }
+
+  /**
+   * A centre is cancelled after admit cards went out: only its candidates move, everyone else keeps
+   * their seat. One transaction under the seat lock: cancel, re-seat, check capacity, emit the new seats
+   * (the admit card service then reissues those cards and revokes the old ones).
+   */
+  async cancelCentre(centreId: string) {
+    if (!(await this.repo.latestCommitted())) throw conflict('Nothing is allocated yet');
+    const runId = `cancel:${centreId}`;
+    const result = await this.repo.transaction(async (tx) => {
+      await this.repo.lockSeats(tx);
+      if (!(await this.repo.cancelCentre(tx, centreId))) throw conflict('Centre not found or already cancelled');
+      const displaced = await this.repo.seatedIn(tx, centreId);
+      const centres = await this.repo.centres(tx);
+      const usage = await this.repo.slotUsage(tx);
+      const { moves, unplaced } = relocate(displaced, centres, usage);
+
+      await this.repo.applyMoves(tx, moves, runId);
+      await this.repo.unseat(tx, unplaced, runId);
+      const overfilled = await this.repo.overfilled(tx);
+      if (overfilled.length) throw new Error(`Invariant violated, rolling back: ${JSON.stringify(overfilled)}`);
+
+      const centreById = new Map(centres.map((c) => [c.id, c]));
+      await this.repo.addOutboxBatch(tx, SEAT_ALLOCATED, moves.map(({ kind: _kind, ...s }) => {
+        const centre = centreById.get(s.centreId)!;
+        return { ...s, centreCode: centre.code, centreName: centre.name, district: centre.district, runId };
+      }));
+      const byKind: Record<string, number> = {};
+      for (const m of moves) byKind[m.kind] = (byKind[m.kind] ?? 0) + 1;
+      return { centreId, displaced: displaced.length, moved: moves.length, unplaced: unplaced.length, byKind };
+    }, 120_000);
+    if (result.unplaced) logger.error('ALERT candidates of a cancelled centre without a seat', result);
+    logger.info('centre cancelled', result);
+    return result;
   }
 
   /** Called when the worker gives up on a run (it went to the dead-letter queue). */

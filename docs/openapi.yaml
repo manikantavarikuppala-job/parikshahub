@@ -308,6 +308,23 @@ paths:
       responses:
         '200': { description: Seat }
         '404': { $ref: '#/components/responses/Error' }
+  /allocation/centres/{centreId}/cancel:
+    post:
+      summary: Cancel a centre (admin). Moves only its candidates; their admit cards are reissued.
+      parameters: [{ name: centreId, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  displaced: { type: integer }
+                  moved: { type: integer }
+                  unplaced: { type: integer }
+                  byKind: { type: object, additionalProperties: { type: integer } }
+        '409': { $ref: '#/components/responses/Error' }
   /admit-cards/stats:
     get:
       summary: Cards by status, seats, duplicate check (admin)

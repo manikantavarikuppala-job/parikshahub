@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { allocate, needsGroundFloor, SHIFTS, type CandidateInput, type CentreInput } from '../src/services/allocation/domain/allocate';
+import { allocate, needsGroundFloor, relocate, SHIFTS, type CandidateInput, type CentreInput } from '../src/services/allocation/domain/allocate';
 import { hashResult } from '../src/services/allocation/domain/hashing';
 
 // Property-based tests: fast-check generates hundreds of random centre layouts and candidate lists
@@ -92,6 +92,46 @@ describe('allocate() invariants', () => {
       const reversedCentres = [...centres].reverse();
       expect(hashResult(allocate(shuffled, reversedCentres))).toBe(hashResult(allocate(candidates, centres)));
     }), { numRuns: 200 });
+  });
+
+  it('re-seats a cancelled centre without exceeding capacity, reusing a seat, or breaking accessibility', () => {
+    fc.assert(fc.property(centresArb, candidatesArb, (centres, candidates) => {
+      const open = centres.filter((c) => !c.cancelled);
+      if (open.length < 2) return;
+      const { seats } = allocate(candidates, open);
+      const victim = open[0];
+      const displacedIds = new Set(seats.filter((s) => s.centreId === victim.id).map((s) => s.applicationId));
+      const stay = seats.filter((s) => s.centreId !== victim.id);
+      const usage = new Map<string, number>();
+      for (const s of stay) {
+        const k = `${s.centreId}|${s.shift}|${s.groundFloor}`;
+        usage.set(k, Math.max(usage.get(k) ?? 0, s.scribeSeatNo ?? s.seatNo));
+      }
+      const after = open.map((c) => (c.id === victim.id ? { ...c, cancelled: true } : c));
+      const byId = new Map(candidates.map((c) => [c.applicationId, c]));
+      const districtOf = new Map(open.map((c) => [c.id, c.district]));
+      const displaced = seats.filter((s) => displacedIds.has(s.applicationId))
+        .map((s) => ({ ...byId.get(s.applicationId)!, district: districtOf.get(s.centreId)!, shift: s.shift }));
+      const { moves, unplaced } = relocate(displaced, after, [...usage].map(([k, maxSeatNo]) => {
+        const [centreId, shift, ground] = k.split('|');
+        return { centreId, shift: Number(shift), groundFloor: ground === 'true', maxSeatNo };
+      }));
+
+      expect(moves.length + unplaced.length).toBe(displaced.length);
+      expect(moves.every((m) => m.centreId !== victim.id)).toBe(true);
+      const taken = new Map<string, Set<number>>();
+      for (const s of [...stay, ...moves]) {
+        const k = `${s.centreId}|${s.shift}`;
+        const set = taken.get(k) ?? new Set<number>();
+        for (const n of [s.seatNo, s.scribeSeatNo].filter((x): x is number => x !== null)) {
+          expect(set.has(n)).toBe(false);
+          expect(n).toBeLessThanOrEqual(open.find((c) => c.id === s.centreId)!.seatsPerShift);
+          set.add(n);
+        }
+        taken.set(k, set);
+      }
+      for (const m of moves) if (needsGroundFloor(byId.get(m.applicationId)!)) expect(m.groundFloor).toBe(true);
+    }), { numRuns: 300 });
   });
 
   it('respects preference first: nobody sits in their 1st-choice district ahead of an earlier applicant who wanted it first', () => {

@@ -8,17 +8,21 @@ import { parseArgs } from 'node:util';
 import { ScenarioContext } from './context';
 import { scenario1 } from './s01-payment';
 import { scenario2 } from './s02-allocation';
+import { scenario3 } from './s03-centre-cancel';
 import { scenario4 } from './s04-admitcards';
 import { scenario7 } from './s07-upload';
 import { scenario10 } from './s10-revised-key';
+import { scenario11 } from './s11-rescore-crash';
 import { scenario12 } from './s12-results';
 
 const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => Promise<void> }> = {
   1: { title: 'Payment: timeout + duplicate/late/lying callbacks', run: scenario1 },
   2: { title: 'Allocation: no overfill, accessibility, deterministic', run: scenario2 },
+  3: { title: 'Centre cancelled: move only its candidates, reissue cards', run: scenario3 },
   4: { title: 'Admit cards: worker killed mid-run', run: scenario4 },
   7: { title: 'Scanning: broken upload resumes, duplicate batch', run: scenario7 },
   10: { title: 'Revised key: re-score, re-normalise, explain', run: scenario10 },
+  11: { title: 'Re-scoring: scoring worker crashes mid-run', run: scenario11 },
   12: { title: 'Results: embargo to the minute, served with scoring down', run: scenario12 },
 };
 

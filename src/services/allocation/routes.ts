@@ -11,6 +11,7 @@ export function allocationRoutes(c: AllocationController, testControls: boolean)
   r.post('/allocation/runs', admin, c.requestRun);
   r.get('/allocation/runs/:id', admin, c.getRun);
   r.get('/allocation/seats/:applicationId', allowRoles('admin', 'service'), c.seatOf);
+  r.post('/allocation/centres/:centreId/cancel', admin, c.cancelCentre);
 
   if (testControls) r.post('/__test/seed-centres', allowRoles('service'), c.seedCentres);
   return r;

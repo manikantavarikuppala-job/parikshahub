@@ -37,6 +37,20 @@ async function json(res: Response) {
   return body;
 }
 
+/**
+ * A well-behaved client: on 429 (rate limited) or 503 (dependency down) it waits as told by
+ * retry-after (or backs off) and tries again, instead of failing the whole batch.
+ */
+async function send(url: string, init: RequestInit, attempts = 8): Promise<Response> {
+  for (let i = 1; ; i++) {
+    const res = await fetch(url, init);
+    if ((res.status !== 429 && res.status !== 503) || i >= attempts) return res;
+    const wait = Number(res.headers.get('retry-after')) * 1000 || 500 * 2 ** i;
+    await res.arrayBuffer();
+    await new Promise((r) => setTimeout(r, Math.min(wait, 30_000)));
+  }
+}
+
 export async function runHub(o: HubOptions): Promise<HubResult> {
   const api = `${o.gatewayUrl}/api`;
   const { token } = await json(await fetch(`${api}/auth/staff/login`, {
@@ -67,7 +81,7 @@ export async function runHub(o: HubOptions): Promise<HubResult> {
     let sent = 0;
     for (let i = 0; i < list.length && sent < stopAfter; i += PARALLEL) {
       const group = list.slice(i, i + Math.min(PARALLEL, stopAfter - sent));
-      const outcomes = await Promise.all(group.map(async (s) => (await json(await fetch(
+      const outcomes = await Promise.all(group.map(async (s) => (await json(await send(
         `${api}/scanning/batches/${batchId}/sheets/${s.sheetId}`,
         { method: 'PUT', headers: { ...auth, 'content-type': 'application/octet-stream' }, body: new Uint8Array(s.bytes) },
       ))).outcome as string));
@@ -77,7 +91,7 @@ export async function runHub(o: HubOptions): Promise<HubResult> {
   };
 
   for (const [index, batch] of batches.entries()) {
-    await json(await fetch(`${api}/scanning/batches`, {
+    await json(await send(`${api}/scanning/batches`, {
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ batchId: batch.id, expected: batch.sheets.length }),
     }));
@@ -86,7 +100,7 @@ export async function runHub(o: HubOptions): Promise<HubResult> {
       tally.resumedBatches++;
     }
     // Resume: ask what the server already has, send only the rest.
-    const status = await json(await fetch(`${api}/scanning/batches/${batch.id}`, { headers: auth }));
+    const status = await json(await send(`${api}/scanning/batches/${batch.id}`, { headers: auth }));
     const have = new Set<string>(status.received);
     await upload(batch.id, batch.sheets.filter((s) => !have.has(s.sheetId)));
   }
