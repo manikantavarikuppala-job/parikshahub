@@ -8,7 +8,7 @@ import { createApp, finishApp, listen } from '../../shared/http/app';
 import { logger } from '../../shared/logger';
 import { RabbitBus } from '../../shared/messaging/rabbit';
 import { CircuitBreaker } from '../../shared/resilience/circuitBreaker';
-import { HttpMeritSource } from './adapters/MeritSource';
+import { HttpMeritSource } from '../../shared/clients/MeritClient';
 import { ResultsController } from './controller';
 import { ResultStore } from './domain/ResultStore';
 import { ResultsService } from './domain/ResultsService';
@@ -19,7 +19,7 @@ async function main() {
   const bus = new RabbitBus();
   await bus.connect();
   const clock = new SystemClock();
-  const service = new ResultsService(new ResultStore(redis), new HttpMeritSource(serviceUrl('scoring', 4005), new CircuitBreaker('scoring')), clock);
+  const service = new ResultsService(new ResultStore(redis), new HttpMeritSource(serviceUrl('scoring', 4005), new CircuitBreaker('scoring')), clock, bus);
 
   // Keep the small publication schedule in memory; whether a revision is live is decided per request.
   await service.refresh();

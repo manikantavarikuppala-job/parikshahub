@@ -25,6 +25,7 @@ export class ScenarioContext {
   readonly scoringUrl = process.env.SCORING_URL ?? 'http://localhost:4005';
   readonly resultsUrl = process.env.RESULTS_URL ?? 'http://localhost:4006';
   readonly messagingSim = process.env.MESSAGING_SIM_URL ?? 'http://localhost:4200';
+  readonly departmentSim = process.env.DEPARTMENT_SIM_URL ?? 'http://localhost:4300';
   readonly rabbitMgmt = process.env.RABBIT_MGMT_URL ?? 'http://ph:ph@localhost:15672';
   readonly password = process.env.DEMO_STAFF_PASSWORD ?? 'Demo@12345';
   readonly redis = new Redis(config.redisUrl);

@@ -62,6 +62,35 @@ model Message {
   @@map("messages")
 }
 
+// The ~40 recruiting departments and where to tell them about their selected candidates.
+model Department {
+  code       String @id // e.g. DEPT03; also the order in which posts are filled
+  name       String
+  posts      Int // how many candidates this department selects
+  webhookUrl String @map("webhook_url")
+  secret     String // shared HMAC secret for signing deliveries
+
+  @@map("departments")
+}
+
+// One delivery per department per published revision, retried with back-off until the department
+// answers (for days if needed). The id is sent along so the department can drop duplicates.
+model DepartmentDelivery {
+  id             String    @id @default(uuid())
+  departmentCode String    @map("department_code")
+  revision       Int
+  payload        Json
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @map("next_attempt_at") // not before the publication minute
+  deliveredAt    DateTime? @map("delivered_at")
+  lastError      String?   @map("last_error")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@unique([departmentCode, revision])
+  @@index([deliveredAt, nextAttemptAt])
+  @@map("department_deliveries")
+}
+
 model ProcessedMessage {
   messageId   String   @map("message_id")
   consumer    String

@@ -11,5 +11,6 @@ export function notificationRoutes(c: NotificationController): Router {
 
   r.post('/notifications/campaigns', allowRoles('admin'), c.createCampaign);
   r.get('/notifications/campaigns/:topic', allowRoles('admin', 'service'), c.stats);
+  r.get('/notifications/departments/:revision', allowRoles('admin', 'service'), c.departmentStatus);
   return r;
 }

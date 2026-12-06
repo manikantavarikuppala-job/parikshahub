@@ -34,8 +34,9 @@ export async function resetExamData(ctx: ScenarioContext): Promise<void> {
     ctx.sql('allocation', 'TRUNCATE candidates, seat_allocations, unallocated, allocation_runs, outbox; UPDATE centres SET cancelled = false WHERE cancelled'),
     ctx.sql('admitcard', 'TRUNCATE candidates, seats, admit_cards, outbox'),
     ctx.sql('scoring', 'TRUNCATE exam_candidates, upload_batches, sheets, answer_keys, scores, rescore_runs, normalisation_runs, normalised_scores, objections, objection_decisions, attendance, outbox'),
-    ctx.sql('notification', 'TRUNCATE contacts, campaigns, messages'),
+    ctx.sql('notification', 'TRUNCATE contacts, campaigns, messages, department_deliveries'),
     fetch(`${ctx.messagingSim}/__reset`, { method: 'POST' }),
+    fetch(`${ctx.departmentSim}/__reset`, { method: 'POST' }),
   ]);
   const dlqs = Object.keys(await ctx.queueDepths(/\.dlq$/));
   const resultKeys = await ctx.redis.keys('results:*'); // results read model (test data only)

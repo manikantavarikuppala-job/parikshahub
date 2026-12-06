@@ -1,15 +1,22 @@
 import type { Clock } from '../../../shared/clock';
 import { badRequest, conflict, forbidden, notFound } from '../../../shared/http/errors';
 import { logger } from '../../../shared/logger';
-import type { MeritSource } from '../adapters/MeritSource';
+import type { MeritSource } from '../../../shared/clients/MeritClient';
+import type { EventPublisher } from '../../../shared/messaging/rabbit';
 import type { Publication, ResultStore } from './ResultStore';
 
 const PAGE = 5000;
+export const RESULTS_PUBLISHED = 'results.published.v1';
 
 export class ResultsService {
   private publications: Publication[] = []; // tiny list, refreshed every few seconds
 
-  constructor(private readonly store: ResultStore, private readonly source: MeritSource, private readonly clock: Clock) {}
+  constructor(
+    private readonly store: ResultStore,
+    private readonly source: MeritSource,
+    private readonly clock: Clock,
+    private readonly events: EventPublisher,
+  ) {}
 
   async refresh(): Promise<void> {
     this.publications = await this.store.publications();
@@ -41,14 +48,27 @@ export class ResultsService {
   async publish(revision: number, publishAt: Date, reason: string | undefined): Promise<Publication> {
     if (!(await this.store.isPrepared(revision))) throw conflict(`Revision ${revision} is not prepared yet`);
     await this.refresh();
+    // Repeating the same publication (e.g. after the announcement failed) announces it again: the
+    // fixed message id lets every consumer drop the duplicate.
+    const same = this.publications.find((p) => p.revision === revision);
+    if (same && same.publishAt === publishAt.toISOString()) {
+      await this.announce(same);
+      return same;
+    }
     const latest = this.publications[this.publications.length - 1];
     if (latest && revision <= latest.revision) throw conflict(`Revision ${latest.revision} is already published or scheduled`);
     if (latest && !reason) throw badRequest('A correction must give a reason');
     const p: Publication = { revision, publishAt: publishAt.toISOString(), reason: reason ?? 'First publication' };
     await this.store.addPublication(p);
     await this.refresh();
+    await this.announce(p);
     logger.info('results publication scheduled', { ...p });
     return p;
+  }
+
+  /** Tells other services (departments' notifications) about a publication; they honour publishAt. */
+  private announce(p: Publication): Promise<void> {
+    return this.events.publish({ messageId: `results-published-${p.revision}`, type: RESULTS_PUBLISHED, payload: p });
   }
 
   /** Revisions already live at this moment (decided per request with the clock: exact to the second). */

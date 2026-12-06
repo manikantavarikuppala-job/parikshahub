@@ -1,5 +1,5 @@
-import { config } from '../../../shared/config';
-import type { CircuitBreaker } from '../../../shared/resilience/circuitBreaker';
+import { config } from '../config';
+import type { CircuitBreaker } from '../resilience/circuitBreaker';
 
 export interface MeritRow {
   applicationId: string;

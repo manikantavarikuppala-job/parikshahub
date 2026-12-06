@@ -22,6 +22,9 @@ x-app: &app
     MESSAGING_SIM_URL: http://messaging-sim:3000
     SMS_RECEIPT_TIMEOUT_MS: "10000" # demo: SMS without a receipt after 10 s -> WhatsApp (production: minutes)
     SEND_CLAIM_TIMEOUT_MS: "15000"
+    DEPARTMENT_SIM_URL: http://department-sim:3000
+    DEPT_RETRY_BASE_MS: "1000" # demo: departments retried every few seconds (production: back-off up to 30 min, for days)
+    DEPT_RETRY_MAX_MS: "5000"
     APPLICATION_URL: http://application:3000
     PAYMENT_URL: http://payment:3000
     ALLOCATION_URL: http://allocation:3000
@@ -139,6 +142,12 @@ services:
     command: ["node", "--import", "tsx", "src/simulators/messaging/main.ts"]
     depends_on: {}
 
+  department-sim: # the ~40 recruiting departments' servers (signed deliveries; can be "down")
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: department-sim }
+    command: ["node", "--import", "tsx", "src/simulators/departments/main.ts"]
+    depends_on: {}
+
   # One-off tools on the internal network (not started by "up"):
   #   docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 4 7 10 --seed demo --size 2000
   #   docker compose run --rm tools node --import tsx src/simulators/scanningHub/main.ts --limit 500
@@ -155,6 +164,7 @@ services:
       PAYMENT_SIM_URL: http://payment-sim:3000
       RABBIT_MGMT_URL: http://ph:ph@rabbitmq:15672
       MESSAGING_SIM_URL: http://messaging-sim:3000
+      DEPARTMENT_SIM_URL: http://department-sim:3000
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     command: ["node", "--import", "tsx", "src/scenarios/run.ts"]

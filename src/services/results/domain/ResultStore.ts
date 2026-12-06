@@ -1,5 +1,5 @@
 import type { Redis } from 'ioredis';
-import type { MeritRow } from '../adapters/MeritSource';
+import type { MeritRow } from '../../../shared/clients/MeritClient';
 
 // The results read model lives only in Redis: a lookup is one HGET, and it keeps answering while the
 // scoring service and its database are down. It can always be rebuilt from scoring's normalisation

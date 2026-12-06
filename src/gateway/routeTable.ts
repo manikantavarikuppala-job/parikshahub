@@ -27,7 +27,7 @@ export const ROUTES: RouteRule[] = [
   { prefix: '/api/scores', upstream: 'scoring', upstreamPrefix: '/scores', access: ['candidate', 'admin'], limitPerMin: 120 },
   // Vendors' delivery receipts (signed; high volume from a few vendor IPs) and admin campaigns.
   { prefix: '/api/notifications/webhooks', upstream: 'notification', upstreamPrefix: '/webhooks', access: 'public', limitPerMin: 60_000 },
-  { prefix: '/api/notifications', upstream: 'notification', upstreamPrefix: '/notifications', access: ['admin'], limitPerMin: 120 },
+  { prefix: '/api/notifications', upstream: 'notification', upstreamPrefix: '/notifications', access: ['admin'], limitPerMin: 600 },
   { prefix: '/api/objections', upstream: 'scoring', upstreamPrefix: '/objections', access: ['candidate', 'admin'], limitPerMin: 120 },
   // Result day: public lookup by application id + date of birth, served from the results read model.
   { prefix: '/api/results/lookup', upstream: 'results', upstreamPrefix: '/results/lookup', access: 'public', limitPerMin: 30 },

@@ -189,6 +189,14 @@ the vendor's 100/s; our row id is the vendor's idempotency key. Silent drops are
 delivery receipts and only those candidates get a WhatsApp message (the cost lever). A broker queue was
 not used here because the state per message (sent, receipt, fallback) has to be queried anyway.
 
+**ADR-8h Departments get every revision, signed and retried for days.** A publication is announced
+with a fixed message id; the notification service turns it into one delivery row per department
+(unique per revision) holding the selected list and what changed. Deliveries wait for the publication
+minute, are signed with a timestamp (replay protection) and a delivery id (de-duplication), and are
+retried with capped exponential back-off under a short lease, so a department that is down for a day
+gets the correction when it comes back. Selection itself is simplified: departments take consecutive
+merit bands in code order (reservations and preferences are out of scope).
+
 **ADR-8g Attendance is ordered by when it was marked.** Centres may be offline, so marks carry the
 device time they were made; per candidate the latest marking time wins (`ON CONFLICT ... WHERE newer`),
 which makes late, out-of-order and repeated syncs safe. Attendance lives with the sheets in the scoring
@@ -226,7 +234,7 @@ every service with a different entry command.
 | 4 No sheet lost or scored twice | sheet barcode primary key; content hash; `(sheet, key)` primary key on scores |
 | 5 Every mark traceable | scores reference sheet + key; normalised scores reference run + key + sheet |
 | 6 All sheets scored with final key before publish; no early results | normalisation waits for zero pending sheets and no running re-score; only normalised versions reach the read model; lookups refuse before the scheduled minute (Clock) |
-| 7 No silent changes to published results | a published revision is never edited: a correction is a new revision with a mandatory reason, and lookups return the full revision history. Department notification of corrections is not built |
+| 7 No silent changes to published results | a published revision is never edited: a correction is a new revision with a mandatory reason; lookups return the full revision history; every department receives every revision with what changed |
 | 8 Replaced card invalid everywhere | SUPERSEDED in the same transaction as the new version; QR verify answers REVOKED |
 | 9 Notify at least once, no duplicate per channel | unique (candidate, topic, channel) rows; row id as the vendor's idempotency key; receipt timeout triggers the WhatsApp fallback |
 | 10 Own data only | gateway roles + services use the caller id from the gateway, never an id from the URL |
@@ -248,7 +256,7 @@ every service with a different entry command.
 | 11 | Scoring worker crashes mid re-score | **Pass** | scenario runner: worker killed after 500 of 2,181 sheets; resumed from the checkpoint, every sheet processed exactly once |
 | 12 | Results at the exact minute, survive scoring outage | **Pass** | scenario runner (scoring + worker stopped before the minute) and load test (~3,950 lookups/s on one container, p99 47 ms) |
 | 13 | 9 lakh SMS with drops, fallback channel | **Pass** (scaled to 3,000) | scenario runner: every candidate reached, the 51 silently dropped SMS reached on WhatsApp and nobody else, at most one message per phone per channel, vendor never above 100/s, worker crashed mid-run |
-| 14 | Corrected revision to departments | Not built | |
+| 14 | Corrected revision to departments | **Pass** | scenario runner: a corrected revision (reason given) changed 1,887 ranks; 39 departments told at once, the one that was down retried and told when back; every department received both revisions exactly once, correctly signed; candidates see the history and reason |
 | 15 | Late, out-of-order attendance | **Pass** | scenario runner: an older mark arriving later is ignored; a sheet of a candidate marked absent is flagged, not scored; a late "absent" pulls an already scored sheet out of the merit list; a corrected "present" puts it back; re-sending a batch changes nothing |
 | 16 | Corrupt image | **Pass** | runner scenario 7 (dead-lettered, moved to review, rest unaffected) |
 | 17 | Event shape change | **Pass** | scenario runner: seat.allocated moved v1 → v1+v2 → v2 with a runtime switch; a v1-only consumer kept working while both were published; one reissue per candidate despite two shapes; admit card and scoring agree with allocation for everyone |
@@ -271,8 +279,10 @@ every service with a different entry command.
 
 ## 9. Known bugs, gaps and trade-offs
 
-- Not built: department webhooks for corrected revisions (scenario 14). Centre cancellations and
-  results don't trigger notification campaigns automatically yet: an admin starts one per topic.
+- Centre cancellations and result publications don't start candidate notification campaigns
+  automatically yet: an admin starts one per topic. Departments are told automatically.
+- Department selection is simplified to consecutive merit bands per department; there is no pull
+  endpoint for departments to list what they missed (they get every revision pushed until it lands).
 - Attendance and a sheet being scored at the same instant for a candidate with no earlier mark could
   race; the reader re-checks attendance inside the scoring transaction and a later "absent" flags the
   sheet anyway, so the window is small, but it is not closed with a lock.

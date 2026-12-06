@@ -1,11 +1,15 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Redis } from 'ioredis';
 import { PrismaClient } from '../../generated/notification/client';
+import { HttpMeritSource } from '../../shared/clients/MeritClient';
 import { SystemClock } from '../../shared/clock';
-import { config, databaseUrl } from '../../shared/config';
+import { config, databaseUrl, serviceUrl } from '../../shared/config';
 import { CircuitBreaker } from '../../shared/resilience/circuitBreaker';
+import { HttpDepartmentWebhook } from './adapters/DepartmentWebhook';
 import { SimulatedMessagingVendor } from './adapters/MessagingVendor';
 import { SendRate } from './adapters/SendRate';
+import { DepartmentRepository } from './departmentRepository';
+import { DepartmentService } from './domain/DepartmentService';
 import { NotificationService } from './domain/NotificationService';
 import { NotificationRepository } from './repositories';
 
@@ -26,5 +30,15 @@ export function buildNotification() {
     maxAttempts: 5,
     batch: 100,
   });
-  return { prisma, redis, clock, service };
+  const departments = new DepartmentService(
+    new DepartmentRepository(prisma),
+    new HttpMeritSource(serviceUrl('scoring', 4005), new CircuitBreaker('scoring')),
+    new HttpDepartmentWebhook(),
+    {
+      baseRetryMs: Number(process.env.DEPT_RETRY_BASE_MS ?? 30_000),
+      maxRetryMs: Number(process.env.DEPT_RETRY_MAX_MS ?? 30 * 60_000),
+      alertAfterMs: Number(process.env.DEPT_ALERT_AFTER_MS ?? 6 * 3_600_000),
+    },
+  );
+  return { prisma, redis, clock, service, departments };
 }

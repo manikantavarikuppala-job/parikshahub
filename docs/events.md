@@ -80,6 +80,17 @@ HMAC-SHA256 of the raw body, body `{ messageId, status: "delivered" }`. An unkno
 
 ## Department notifications
 
-Not built yet. The intended design: an outbox per department delivery, signed the same way
-(HMAC-SHA256 over the raw body, with a timestamp and delivery id), retried with back-off for days,
-plus a pull endpoint so a department that was down can fetch every revision it missed.
+- `results.published.v1` (producer: results; consumer: notification, queue `notification.publications`),
+  payload `{ revision, publishAt, reason }`. Its message id is fixed per revision
+  (`results-published-<revision>`), so repeating a publication re-announces it without duplicates.
+- The notification service reads the merit list of that revision, gives each department (in code order)
+  its next `posts` ranks, and writes one delivery per department and revision (unique), with the list
+  and what changed since the department's previous delivery. Deliveries are not attempted before
+  `publishAt`.
+- Delivery: `POST <department webhook>` with headers `x-ph-delivery` (id, for de-duplication),
+  `x-ph-timestamp` (unix seconds) and `x-ph-signature` = hex HMAC-SHA256 of `"<timestamp>.<raw body>"`
+  with the department's secret. Body: `{ department, revision, publishedAt, reason, selected: [{ applicationId, rank }], changes: { added, removed } | null }`.
+- Anything but 2xx is retried with exponential back-off, capped at 30 minutes in production (seconds in
+  the demo), for as long as it takes; an `ALERT` log line is written once a delivery is 6 hours late.
+  Claims use a 60-second lease, so a crashed worker's deliveries are picked up by another.
+- Not built: a pull endpoint where a department could list everything it missed.

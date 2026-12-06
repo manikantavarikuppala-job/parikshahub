@@ -1,10 +1,11 @@
-// notification-worker: sends SMS and WhatsApp messages and queues WhatsApp fallbacks.
-// Run several copies: claims use SKIP LOCKED and the send rate is shared through Redis.
+// notification-worker: sends SMS and WhatsApp messages, queues WhatsApp fallbacks, and delivers
+// result lists to departments. Run several copies: claims use SKIP LOCKED / leases and the send rate
+// is shared through Redis.
 import { logger } from '../../shared/logger';
 import type { Channel } from './adapters/MessagingVendor';
 import { buildNotification } from './setup';
 
-const { prisma, redis, service } = buildNotification();
+const { prisma, redis, service, departments } = buildNotification();
 let running = true;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -32,7 +33,18 @@ async function fallbackLoop(): Promise<void> {
   }
 }
 
-void Promise.all([sendLoop('SMS'), sendLoop('WHATSAPP'), fallbackLoop()]);
+async function departmentLoop(): Promise<void> {
+  while (running) {
+    try {
+      if ((await departments.deliverDue()) === 0) await sleep(1000);
+    } catch (err) {
+      logger.error('department delivery loop failed', { error: String(err) });
+      await sleep(2000);
+    }
+  }
+}
+
+void Promise.all([sendLoop('SMS'), sendLoop('WHATSAPP'), fallbackLoop(), departmentLoop()]);
 logger.info('notification worker started');
 
 const stop = async () => {
