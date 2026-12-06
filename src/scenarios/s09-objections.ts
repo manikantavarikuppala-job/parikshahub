@@ -42,10 +42,12 @@ export async function scenario9(ctx: ScenarioContext): Promise<void> {
   ctx.check('12,000 objections filed with a payment order each', filed === jobs.length, { filed, expected: jobs.length });
   await ctx.waitFor('all objections paid', async () =>
     (await ctx.one('scoring', `SELECT COUNT(*)::int AS n FROM objections WHERE status = 'PAID'`)).n === jobs.length, 300_000, 1000);
+  // Payment data is not reset between runs: every money check is scoped to this run's objections.
+  const objectionIds = (await ctx.sql<{ id: string }>('scoring', `SELECT id FROM objections`)).map((r) => r.id);
   const pay = await ctx.one('payment', `
     SELECT COUNT(DISTINCT o.id)::int AS orders, COUNT(e.event_id)::int AS callbacks
     FROM payment_orders o LEFT JOIN provider_events e ON e.order_id = o.id
-    WHERE o.purpose = 'OBJECTION_FEE' AND o.status = 'PAID'`);
+    WHERE o.purpose = 'OBJECTION_FEE' AND o.status = 'PAID' AND o.reference_id = ANY($1)`, [objectionIds]);
   ctx.check('one paid order per objection although callbacks came twice', pay.orders === jobs.length && pay.callbacks > pay.orders, pay);
 
   // Decisions: odd questions upheld, even rejected. Shift 1 / Q1 is submitted three times (two at once).
@@ -67,7 +69,9 @@ export async function scenario9(ctx: ScenarioContext): Promise<void> {
   ctx.check('outcomes applied to every paid objection', upheldIds.length === expectedUpheld && rejectedIds.length === jobs.length - expectedUpheld, { upheld: upheldIds.length, rejected: rejectedIds.length });
 
   // Crash the payment service while refunds are going out.
-  const refundsDone = () => ctx.one('payment', `SELECT COUNT(*) FILTER (WHERE done_at IS NOT NULL)::int AS done, COUNT(*)::int AS total FROM refunds WHERE reason LIKE 'Objection upheld%'`);
+  const refundsDone = () => ctx.one('payment', `
+    SELECT COUNT(*) FILTER (WHERE r.done_at IS NOT NULL)::int AS done, COUNT(*)::int AS total
+    FROM refunds r JOIN payment_orders o ON o.id = r.order_id WHERE o.reference_id = ANY($1)`, [objectionIds]);
   await ctx.waitFor('refunds under way', async () => (await refundsDone()).done > 0, 120_000, 100);
   const atKill = await refundsDone();
   const killed = await crashAndRecover('payment');

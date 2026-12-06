@@ -101,11 +101,12 @@ export class MessagingSim {
       });
       if (!res.ok) throw new Error(`receiver returned ${res.status}`);
     } catch (err) {
-      if (attempt >= 8) {
+      if (attempt >= 12) {
         logger.warn('receipt given up', { messageId: sent.messageId, error: String(err) });
         return;
       }
-      setTimeout(() => void this.receipt(sent, attempt + 1), 500 * 2 ** attempt);
+      // Like real vendors: retry often (back-off capped at 3 s) for about half a minute.
+      setTimeout(() => void this.receipt(sent, attempt + 1), Math.min(500 * 2 ** attempt, 3000));
     }
   }
 }
