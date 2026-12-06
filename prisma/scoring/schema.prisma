@@ -14,7 +14,27 @@ enum SheetStatus {
   RECEIVED // stored, not read yet
   READ // read, waiting for an answer key for its shift
   SCORED // scored with the latest key of its shift
-  NEEDS_REVIEW // a person must look at it (unreadable, unknown candidate, wrong shift)
+  NEEDS_REVIEW // a person must look at it (unreadable, unknown candidate, wrong shift, marked absent)
+  VOIDED // a person decided it must not count (e.g. the candidate really was absent)
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+}
+
+// Marked at the exam centre, possibly offline: records arrive late and out of order, so the latest
+// MARKING time (recordedAt, from the centre's device) wins, not the latest arrival.
+model Attendance {
+  applicationId String           @id @map("application_id")
+  shift         Int
+  status        AttendanceStatus
+  centreCode    String           @map("centre_code")
+  recordedAt    DateTime         @map("recorded_at")
+  receivedAt    DateTime         @default(now()) @map("received_at")
+
+  @@index([shift, status])
+  @@map("attendance")
 }
 
 // From application.confirmed.v1 (userId) and seat.allocated.v1 (shift)

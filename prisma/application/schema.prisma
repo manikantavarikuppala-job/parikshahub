@@ -15,6 +15,7 @@ enum Role {
   admin
   department
   hub
+  centre // exam centre staff: attendance on exam day
 }
 
 enum OtpPurpose {

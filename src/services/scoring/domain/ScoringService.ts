@@ -67,17 +67,51 @@ export class ScoringService {
     logger.error('ALERT corrupt sheet image moved to review', { sheetId, error: error.slice(0, 200) });
   }
 
-  /** A person typed in the marks of a sheet the machine couldn't read. */
-  async resolveReview(sheetId: string, input: { applicationId: string; shift: number; responses: Responses }): Promise<void> {
+  /**
+   * A person decides a sheet in review: "score" with the marks they read from the paper (also how a
+   * candidate flagged as absent is accepted after checking), or "void" so it never counts.
+   */
+  async resolveReview(sheetId: string, input: { action: 'score'; applicationId: string; shift: number; responses: Responses } | { action: 'void' }): Promise<void> {
     const sheet = await this.repo.getSheet(sheetId);
     if (!sheet) throw notFound('Sheet not found');
     if (sheet.status !== 'NEEDS_REVIEW') throw badRequest('Sheet is not waiting for review');
-    await this.score(sheetId, input.applicationId, input.shift, input.responses);
+    if (input.action === 'void') {
+      await this.repo.updateSheet(this.repo.db, sheetId, { status: 'VOIDED' });
+      logger.info('sheet voided by reviewer', { sheetId, reason: sheet.reviewReason });
+      return;
+    }
+    await this.score(sheetId, input.applicationId, input.shift, input.responses, true);
   }
 
-  /** Scores with the latest key of the shift, or parks the sheet as READ until a key exists. */
-  private async score(sheetId: string, applicationId: string, shift: number, responses: Responses): Promise<void> {
+  /** What the reviewer sees: the decoded scan when it can be decoded (simulated OMR), else nothing. */
+  async reviewSheet(sheetId: string) {
+    const sheet = await this.repo.getSheet(sheetId);
+    if (!sheet) throw notFound('Sheet not found');
+    const bytes = await this.files.get(sheet.imageKey);
+    let scan: ReturnType<typeof decodeSheetImage> | null = null;
+    try {
+      scan = bytes ? decodeSheetImage(bytes) : null;
+    } catch {
+      scan = null; // corrupt image: the reviewer works from the paper sheet
+    }
+    return { sheetId, status: sheet.status, reason: sheet.reviewReason, applicationId: sheet.applicationId ?? scan?.applicationId ?? null, shift: sheet.shift ?? scan?.shift ?? null, scan };
+  }
+
+  currentKey(shift: number) {
+    return this.repo.latestKey(this.repo.db, shift);
+  }
+
+  /**
+   * Scores with the latest key of the shift, or parks the sheet as READ until a key exists. A
+   * candidate marked absent is flagged instead, unless a reviewer decided to score it anyway.
+   */
+  private async score(sheetId: string, applicationId: string, shift: number, responses: Responses, reviewed = false): Promise<void> {
     await this.repo.transaction(async (tx) => {
+      if (!reviewed && (await tx.attendance.findUnique({ where: { applicationId } }))?.status === 'ABSENT') {
+        await this.repo.updateSheet(tx, sheetId, { status: 'NEEDS_REVIEW', reviewReason: 'MARKED_ABSENT', applicationId, shift, responses });
+        logger.warn('sheet of a candidate marked absent flagged', { sheetId });
+        return;
+      }
       const key = await this.repo.latestKey(tx, shift);
       await this.repo.updateSheet(tx, sheetId, { status: key ? 'SCORED' : 'READ', reviewReason: null, applicationId, shift, responses });
       if (key) await this.repo.insertScores(tx, [{ sheetId, keyId: key.id, applicationId, shift, ...scoreSheet(responses, keyData(key)) }]);

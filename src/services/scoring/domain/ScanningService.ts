@@ -32,6 +32,10 @@ export class ScanningService {
     return { batchId, hubId: batch.hubId, expected: batch.expected, receivedCount: received.length, received };
   }
 
+  async listBatches(limit: number) {
+    return (await this.repo.listBatches(limit)).map((b) => ({ batchId: b.id, hubId: b.hub_id, expected: b.expected, received: b.received, createdAt: b.created_at }));
+  }
+
   async upload(batchId: string, sheetId: string, image: Buffer): Promise<UploadOutcome> {
     if (image.length === 0 || image.length > MAX_IMAGE_BYTES) throw badRequest('Image must be between 1 byte and 256 KB');
     if (!(await this.repo.getBatch(batchId))) throw notFound('Create the batch first');

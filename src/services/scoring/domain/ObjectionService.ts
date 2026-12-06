@@ -87,4 +87,8 @@ export class ObjectionService {
   stats() {
     return this.repo.objectionStats();
   }
+
+  questions() {
+    return this.repo.objectionQuestions();
+  }
 }

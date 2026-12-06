@@ -159,6 +159,7 @@ export class AdmitCardService {
       valid: card.status === 'READY',
       status: card.status,
       version: card.version,
+      applicationId: card.applicationId, // printed on the card; centre staff record attendance with it
       name: candidate?.name,
       centre: seat ? `${seat.centreName} (${seat.centreCode})` : null,
       shift: seat?.shift,

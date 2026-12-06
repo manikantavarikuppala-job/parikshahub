@@ -3,7 +3,7 @@ import type { RequestHandler, Response } from 'express';
 import { config } from '../config';
 import { forbidden, unauthorized } from './errors';
 
-export type Role = 'candidate' | 'admin' | 'department' | 'hub' | 'service';
+export type Role = 'candidate' | 'admin' | 'department' | 'hub' | 'centre' | 'service';
 
 export interface Caller {
   userId: string;

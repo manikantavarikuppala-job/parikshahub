@@ -121,6 +121,7 @@ export class AuthService {
       this.users.upsertStaff('admin', 'admin', hash),
       this.users.upsertStaff('hub1', 'hub', hash),
       this.users.upsertStaff('dept1', 'department', hash),
+      this.users.upsertStaff('centre1', 'centre', hash),
     ]);
   }
 }

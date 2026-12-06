@@ -154,11 +154,32 @@ export class ScoringRepository {
    * so a rebuild from history must add them up exactly as the original run did.
    */
   scoresForKeys(keyIds: string[]): Promise<RawRow[]> {
-    return this.db.score.findMany({
-      where: { keyId: { in: keyIds } },
-      select: { applicationId: true, sheetId: true, keyId: true, shift: true, rawQuarters: true, wrong: true },
-      orderBy: { applicationId: 'asc' },
-    });
+    // Only sheets that currently count (SCORED): a voided or flagged sheet's old scores stay as history.
+    return this.db.$queryRaw<RawRow[]>`
+      SELECT sc.application_id AS "applicationId", sc.sheet_id AS "sheetId", sc.key_id AS "keyId", sc.shift,
+             sc.raw_quarters AS "rawQuarters", sc.wrong
+      FROM scores sc JOIN sheets s ON s.id = sc.sheet_id
+      WHERE sc.key_id = ANY(${keyIds}) AND s.status = 'SCORED'
+      ORDER BY sc.application_id`;
+  }
+
+  /** Batches with how many sheets arrived, newest first (the hub console's list). */
+  listBatches(limit: number) {
+    return this.db.$queryRaw<{ id: string; hub_id: string; expected: number; received: number; created_at: Date }[]>`
+      SELECT b.id, b.hub_id, b.expected, COUNT(s.id)::int AS received, b.created_at
+      FROM upload_batches b LEFT JOIN sheets s ON s.batch_id = b.id
+      GROUP BY b.id ORDER BY b.created_at DESC LIMIT ${limit}`;
+  }
+
+  /** Objections per question with their state, for the experts' decision screen. */
+  objectionQuestions() {
+    return this.db.$queryRaw<{ shift: number; question: number; paid: number; awaiting: number; outcome: string | null }[]>`
+      SELECT o.shift, o.question,
+             COUNT(*) FILTER (WHERE o.status = 'PAID')::int AS paid,
+             COUNT(*) FILTER (WHERE o.status = 'AWAITING_PAYMENT')::int AS awaiting,
+             d.outcome
+      FROM objections o LEFT JOIN objection_decisions d ON d.shift = o.shift AND d.question = o.question
+      GROUP BY o.shift, o.question, d.outcome ORDER BY o.shift, o.question`;
   }
 
   async meritRows(runId: string): Promise<{ applicationId: string; normalised: number; rank: number }[]> {
@@ -193,6 +214,36 @@ export class ScoringRepository {
 
   unfinishedRescores(): Promise<number> {
     return this.db.rescoreRun.count({ where: { finishedAt: null } });
+  }
+
+  // ---------- attendance ----------
+  /**
+   * Applies attendance marks; per candidate the latest MARKING time wins, whatever the arrival order.
+   * Returns the candidates whose recorded status actually changed. One statement per batch.
+   */
+  async recordAttendance(rows: { applicationId: string; shift: number; status: 'PRESENT' | 'ABSENT'; centreCode: string; recordedAt: Date }[]) {
+    if (rows.length === 0) return [];
+    return this.db.$queryRaw<{ application_id: string; status: 'PRESENT' | 'ABSENT' }[]>`
+      INSERT INTO attendance (application_id, shift, status, centre_code, recorded_at)
+      SELECT * FROM unnest(${rows.map((r) => r.applicationId)}::text[], ${rows.map((r) => r.shift)}::int[],
+        ${rows.map((r) => r.status)}::"AttendanceStatus"[], ${rows.map((r) => r.centreCode)}::text[], ${rows.map((r) => r.recordedAt)}::timestamp[])
+      ON CONFLICT (application_id) DO UPDATE
+        SET status = EXCLUDED.status, centre_code = EXCLUDED.centre_code, recorded_at = EXCLUDED.recorded_at, received_at = now()
+        WHERE EXCLUDED.recorded_at > attendance.recorded_at
+      RETURNING application_id, status`;
+  }
+
+  attendanceOf(applicationId: string) {
+    return this.db.attendance.findUnique({ where: { applicationId } });
+  }
+
+  attendanceList(shift: number) {
+    return this.db.attendance.findMany({ where: { shift }, orderBy: { recordedAt: 'desc' }, take: 500 });
+  }
+
+  /** Sheets of these candidates in the given statuses (to flag or release after an attendance change). */
+  sheetsOfCandidates(applicationIds: string[], statuses: SheetStatus[]) {
+    return this.db.sheet.findMany({ where: { applicationId: { in: applicationIds }, status: { in: statuses } }, select: { id: true, applicationId: true, status: true, reviewReason: true } });
   }
 
   // ---------- objections ----------

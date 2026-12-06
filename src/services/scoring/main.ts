@@ -11,7 +11,8 @@ import { OutboxRelay } from '../../shared/messaging/outbox';
 import { RabbitBus } from '../../shared/messaging/rabbit';
 import { S3Storage } from '../../shared/storage/s3';
 import { startConsumers } from './consumers';
-import { ObjectionController, ScanningController, ScoringController } from './controllers';
+import { AttendanceController, ObjectionController, ScanningController, ScoringController } from './controllers';
+import { AttendanceService } from './domain/AttendanceService';
 import { ObjectionService } from './domain/ObjectionService';
 import { ScanningService } from './domain/ScanningService';
 import { ScoringService } from './domain/ScoringService';
@@ -35,7 +36,13 @@ async function main() {
 
   const app = createApp({ clock, jsonLimit: '1mb' }); // answer keys are a few KB of JSON
   app.use(scoringRoutes(
-    new ScanningController(new ScanningService(repo, storage)), new ScoringController(scoring), new ObjectionController(objections), config.testControls,
+    {
+      scan: new ScanningController(new ScanningService(repo, storage)),
+      score: new ScoringController(scoring),
+      objections: new ObjectionController(objections),
+      attendance: new AttendanceController(new AttendanceService(repo)),
+    },
+    config.testControls,
   ));
   finishApp(app);
   listen(app, config.port, async () => {

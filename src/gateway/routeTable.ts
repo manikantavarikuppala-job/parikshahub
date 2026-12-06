@@ -22,6 +22,8 @@ export const ROUTES: RouteRule[] = [
   { prefix: '/api/allocation', upstream: 'allocation', upstreamPrefix: '/allocation', access: ['admin'], limitPerMin: 120 },
   { prefix: '/api/scanning', upstream: 'scoring', upstreamPrefix: '/scanning', access: ['hub', 'admin'], limitPerMin: 6000 },
   { prefix: '/api/keys', upstream: 'scoring', upstreamPrefix: '/keys', access: ['admin'], limitPerMin: 120 },
+  // Exam centres sync attendance in batches (possibly hours late after being offline).
+  { prefix: '/api/attendance', upstream: 'scoring', upstreamPrefix: '/attendance', access: ['centre', 'admin'], limitPerMin: 600 },
   { prefix: '/api/scores', upstream: 'scoring', upstreamPrefix: '/scores', access: ['candidate', 'admin'], limitPerMin: 120 },
   // Vendors' delivery receipts (signed; high volume from a few vendor IPs) and admin campaigns.
   { prefix: '/api/notifications/webhooks', upstream: 'notification', upstreamPrefix: '/webhooks', access: 'public', limitPerMin: 60_000 },

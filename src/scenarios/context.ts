@@ -56,7 +56,7 @@ export class ScenarioContext {
     return { status: res.status, body };
   }
 
-  async staffToken(username: 'admin' | 'hub1'): Promise<string> {
+  async staffToken(username: 'admin' | 'hub1' | 'centre1'): Promise<string> {
     const cached = this.tokens.get(username);
     if (cached) return cached;
     const r = await this.api('POST', '/auth/staff/login', { body: { username, password: this.password } });
