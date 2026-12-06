@@ -17,6 +17,8 @@ import { scenario10 } from './s10-revised-key';
 import { scenario11 } from './s11-rescore-crash';
 import { scenario12 } from './s12-results';
 import { scenario13 } from './s13-notifications';
+import { scenario17 } from './s17-event-versions';
+import { scenario18 } from './s18-merit-rebuild';
 
 const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => Promise<void> }> = {
   1: { title: 'Payment: timeout + duplicate/late/lying callbacks', run: scenario1 },
@@ -30,6 +32,8 @@ const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => 
   11: { title: 'Re-scoring: scoring worker crashes mid-run', run: scenario11 },
   12: { title: 'Results: embargo to the minute, served with scoring down', run: scenario12 },
   13: { title: 'Notifications: SMS 100/s with silent drops, WhatsApp fallback', run: scenario13 },
+  17: { title: 'Event shape change: v1, v1+v2 side by side, v2', run: scenario17 },
+  18: { title: 'Merit list deleted, rebuilt from history, identical', run: scenario18 },
 };
 
 async function main() {

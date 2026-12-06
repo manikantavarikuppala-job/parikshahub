@@ -86,6 +86,10 @@ export class ScoringController {
     res.json(await this.scoring.myScores(callerOf(res).userId));
   };
 
+  rebuildMerit = async (req: Request, res: Response) => {
+    res.json(await this.scoring.rebuildMerit(meritQuerySchema.parse(req.params).version));
+  };
+
   meritPage = async (req: Request, res: Response) => {
     const { version, afterRank, limit } = meritQuerySchema.parse({ ...req.params, ...req.query });
     res.json(await this.scoring.meritPage(version, afterRank, limit));

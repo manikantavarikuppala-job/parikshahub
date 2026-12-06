@@ -1,12 +1,14 @@
 // Composition root of the allocation service (HTTP API, event consumers, outbox relay).
 // Allocation runs themselves happen in worker.ts.
 import { PrismaPg } from '@prisma/adapter-pg';
+import { Redis } from 'ioredis';
 import { PrismaClient } from '../../generated/allocation/client';
 import { SystemClock } from '../../shared/clock';
 import { config, databaseUrl } from '../../shared/config';
 import { createApp, finishApp, listen } from '../../shared/http/app';
 import { OutboxRelay } from '../../shared/messaging/outbox';
 import { RabbitBus } from '../../shared/messaging/rabbit';
+import { RedisEventVersions } from './adapters/EventVersions';
 import { startConsumers } from './consumers';
 import { AllocationController } from './controller';
 import { AllocationService } from './domain/AllocationService';
@@ -18,7 +20,8 @@ async function main() {
   const bus = new RabbitBus();
   await bus.connect();
   const clock = new SystemClock();
-  const service = new AllocationService(new AllocationRepository(prisma), clock);
+  const redis = new Redis(config.redisUrl);
+  const service = new AllocationService(new AllocationRepository(prisma), clock, new RedisEventVersions(redis));
 
   if (config.testControls) await service.seedDemoCentres(Number(process.env.DEMO_SCALE ?? 0.02));
 
@@ -31,6 +34,7 @@ async function main() {
   finishApp(app);
   listen(app, config.port, async () => {
     relay.stop();
+    redis.disconnect();
     await bus.close();
     await prisma.$disconnect();
   });

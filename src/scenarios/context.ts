@@ -97,29 +97,44 @@ export class ScenarioContext {
 
   /** Messages waiting in every queue (or only those matching `filter`), from the RabbitMQ management API. */
   async queueDepths(filter?: RegExp): Promise<Record<string, number>> {
-    const url = new URL(`${this.rabbitMgmt}/api/queues`);
-    const auth = Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64');
-    url.username = '';
-    url.password = '';
-    const queues = await (await fetch(url, { headers: { authorization: `Basic ${auth}` } })).json() as { name: string; messages: number }[];
+    const queues = await (await this.mgmt('GET', '/api/queues')).json() as { name: string; messages: number }[];
     return Object.fromEntries(queues.filter((q) => !filter || filter.test(q.name)).map((q) => [q.name, q.messages ?? 0]));
   }
 
   async purgeQueue(name: string): Promise<void> {
-    const url = new URL(`${this.rabbitMgmt}/api/queues/%2F/${encodeURIComponent(name)}/contents`);
-    const auth = Buffer.from(`${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`).toString('base64');
-    url.username = '';
-    url.password = '';
-    await fetch(url, { method: 'DELETE', headers: { authorization: `Basic ${auth}` } });
+    await this.mgmt('DELETE', `/api/queues/%2F/${encodeURIComponent(name)}/contents`);
   }
 
   /** Publishes an event as a service's outbox relay would (for data the runner seeded directly). */
   async publish(type: string, payload: unknown): Promise<void> {
+    await (await this.busReady()).publish({ messageId: randomUUID(), type, payload });
+  }
+
+  /** A stand-in consumer (e.g. an old service that only understands v1): counts what it receives. */
+  async listen(queue: string, bindings: string[]): Promise<{ received: () => number }> {
+    let n = 0;
+    await (await this.busReady()).consume({ queue, bindings, prefetch: 100 }, async () => { n++; });
+    return { received: () => n };
+  }
+
+  private async busReady(): Promise<RabbitBus> {
     if (!this.bus) {
       this.bus = new RabbitBus();
       await this.bus.connect();
     }
-    await this.bus.publish({ messageId: randomUUID(), type, payload });
+    return this.bus;
+  }
+
+  /** RabbitMQ management API call (credentials taken from RABBIT_MGMT_URL). */
+  private mgmt(method: string, path: string): Promise<Response> {
+    const base = new URL(this.rabbitMgmt);
+    const auth = Buffer.from(`${decodeURIComponent(base.username)}:${decodeURIComponent(base.password)}`).toString('base64');
+    return fetch(`${base.protocol}//${base.host}${path}`, { method, headers: { authorization: `Basic ${auth}` } });
+  }
+
+  /** Removes a queue the runner created (and its retry/dead-letter companions). */
+  async deleteQueues(queue: string): Promise<void> {
+    await Promise.all([queue, `${queue}.retry`, `${queue}.dlq`].map((q) => this.mgmt('DELETE', `/api/queues/%2F/${encodeURIComponent(q)}`)));
   }
 
   async putObject(key: string, body: Buffer, contentType: string): Promise<void> {

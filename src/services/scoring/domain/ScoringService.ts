@@ -5,7 +5,7 @@ import { logger } from '../../../shared/logger';
 import { addToOutbox } from '../../../shared/messaging/outbox';
 import type { FileStorage } from '../../../shared/storage/s3';
 import type { ScoringRepository, Tx } from '../repositories';
-import { normalise, rankMerit } from './normalise';
+import { meritHash, normalise, rankMerit } from './normalise';
 import { explainChange, scoreSheet, type KeyData, type Responses } from './scoreSheet';
 import { decodeSheetImage, QUESTIONS } from './sheetImage';
 
@@ -224,6 +224,29 @@ export class ScoringService {
       normalised: normalised ? { normalisationVersion: norm!.version, keyVersion: latest?.version, value: Number(normalised.normalised) } : null,
       changesSincePreviousKey: previous && latest ? explainChange(sheet.responses as Responses, keyData(previous), keyData(latest)) : [],
     };
+  }
+
+  /**
+   * Rebuilds a normalisation version's merit list from history alone: the stored scores of the exact
+   * keys that version used, normalised and ranked again. If the list still exists, says whether the
+   * rebuild matches it; if it was deleted, restores it under the same run.
+   */
+  async rebuildMerit(version: number) {
+    const run = await this.repo.normalisationByVersion(version);
+    if (!run) throw notFound('No such normalisation version');
+    const rows = await this.repo.scoresForKeys(run.keyIds);
+    const dobs = await this.repo.dobs();
+    const rebuilt = rankMerit(normalise(rows).results, (id) => dobs.get(id) ?? null);
+    const rebuiltHash = meritHash(rebuilt);
+
+    const stored = await this.repo.meritRows(run.id);
+    if (stored.length) {
+      const storedHash = meritHash(stored);
+      return { version, rows: rebuilt.length, rebuiltHash, storedHash, matches: storedHash === rebuiltHash, restored: false };
+    }
+    await this.repo.transaction((tx) => this.repo.restoreMerit(tx, run.id, rebuilt), 120_000);
+    logger.warn('merit list restored from history', { version, rows: rebuilt.length });
+    return { version, rows: rebuilt.length, rebuiltHash, storedHash: null, matches: null, restored: true };
   }
 
   /** For the results service: one page of a normalisation version in merit order. */

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Shift normalisation from the brief:
 //   normalised = (raw - shift mean) / shift SD * overall SD + overall mean, rounded to 2 decimals.
 // Population standard deviation. If a shift's SD is 0 (everyone scored the same), the formula would
@@ -26,6 +28,13 @@ export interface NormalisedRow extends RawRow {
 
 export interface RankedRow extends NormalisedRow {
   rank: number;
+}
+
+/** Fingerprint of a merit list: equal lists (same ranks, ids and marks) give equal hashes. O(N log N). */
+export function meritHash(rows: { applicationId: string; normalised: number; rank: number }[]): string {
+  const h = createHash('sha256');
+  for (const r of [...rows].sort((a, b) => a.rank - b.rank)) h.update(`${r.rank}|${r.applicationId}|${r.normalised.toFixed(2)}\n`);
+  return h.digest('hex');
 }
 
 /**

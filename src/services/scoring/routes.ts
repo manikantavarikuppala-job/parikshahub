@@ -19,6 +19,7 @@ export function scoringRoutes(scan: ScanningController, score: ScoringController
   r.get('/scores/status', allowRoles('admin', 'service'), score.status);
   r.get('/scores/me', allowRoles('candidate'), score.myScores); // only after the publication minute
   r.get('/scores/candidates/:applicationId', allowRoles('admin', 'service'), score.explanation);
+  r.post('/scores/merit/:version/rebuild', admin, score.rebuildMerit);
 
   r.post('/objections', allowRoles('candidate'), objections.file);
   r.get('/objections/me', allowRoles('candidate'), objections.mine);

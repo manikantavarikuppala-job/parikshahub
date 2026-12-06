@@ -3,17 +3,21 @@ import type { Clock } from '../../../shared/clock';
 import { conflict, notFound } from '../../../shared/http/errors';
 import { logger } from '../../../shared/logger';
 import type { AllocationRepository, Tx } from '../repositories';
-import { allocate, demandReport, relocate, type Demand } from './allocate';
+import { SEAT_ALLOCATED_V1, SEAT_ALLOCATED_V2, toV2, type SeatAllocatedV1 } from '../../../shared/contracts/seatAllocated';
+import type { EventVersions, SeatEventVersion } from '../adapters/EventVersions';
+import { allocate, demandReport, relocate, type CentreInput, type Demand, type Seat } from './allocate';
 import { demoCentres } from './demoCentres';
 import { hashInput, hashResult } from './hashing';
 
 export const RUN_REQUESTED = 'allocation.run_requested.v1';
-export const SEAT_ALLOCATED = 'seat.allocated.v1';
-
 export type RunMode = 'commit' | 'verify';
 
 export class AllocationService {
-  constructor(private readonly repo: AllocationRepository, private readonly clock: Clock) {}
+  constructor(
+    private readonly repo: AllocationRepository,
+    private readonly clock: Clock,
+    private readonly versions: EventVersions,
+  ) {}
 
   /** application.confirmed.v1 -> keep our own copy of what allocation needs. */
   async onCandidateConfirmed(tx: Tx, e: { applicationId: string; districts: number[]; needsAccessibility: boolean; needsScribe: boolean; submittedAt: string }): Promise<void> {
@@ -92,16 +96,13 @@ export class AllocationService {
       return;
     }
 
-    const centreById = new Map(centres.map((c) => [c.id, c]));
+    const versions = await this.versions.seatAllocated();
     await this.repo.transaction(async (tx) => {
       await this.repo.lockSeats(tx);
       await this.repo.replaceSeats(tx, runId, result);
       const overfilled = await this.repo.overfilled(tx);
       if (overfilled.length) throw new Error(`Invariant violated, rolling back: ${JSON.stringify(overfilled)}`);
-      await this.repo.addOutboxBatch(tx, SEAT_ALLOCATED, result.seats.map((s) => {
-        const centre = centreById.get(s.centreId)!;
-        return { ...s, centreCode: centre.code, centreName: centre.name, district: centre.district, runId };
-      }));
+      await this.emitSeats(tx, result.seats, centres, runId, versions);
       await this.repo.finishRun(tx, runId, stats);
     }, 10 * 60_000);
     if (result.unplaced.length) logger.error('ALERT candidates without a seat', { runId, count: result.unplaced.length });
@@ -116,6 +117,7 @@ export class AllocationService {
   async cancelCentre(centreId: string) {
     if (!(await this.repo.latestCommitted())) throw conflict('Nothing is allocated yet');
     const runId = `cancel:${centreId}`;
+    const versions = await this.versions.seatAllocated();
     const result = await this.repo.transaction(async (tx) => {
       await this.repo.lockSeats(tx);
       if (!(await this.repo.cancelCentre(tx, centreId))) throw conflict('Centre not found or already cancelled');
@@ -129,11 +131,7 @@ export class AllocationService {
       const overfilled = await this.repo.overfilled(tx);
       if (overfilled.length) throw new Error(`Invariant violated, rolling back: ${JSON.stringify(overfilled)}`);
 
-      const centreById = new Map(centres.map((c) => [c.id, c]));
-      await this.repo.addOutboxBatch(tx, SEAT_ALLOCATED, moves.map(({ kind: _kind, ...s }) => {
-        const centre = centreById.get(s.centreId)!;
-        return { ...s, centreCode: centre.code, centreName: centre.name, district: centre.district, runId };
-      }));
+      await this.emitSeats(tx, moves.map(({ kind: _kind, ...s }) => s), centres, runId, versions);
       const byKind: Record<string, number> = {};
       for (const m of moves) byKind[m.kind] = (byKind[m.kind] ?? 0) + 1;
       return { centreId, displaced: displaced.length, moved: moves.length, unplaced: unplaced.length, byKind };
@@ -141,6 +139,20 @@ export class AllocationService {
     if (result.unplaced) logger.error('ALERT candidates of a cancelled centre without a seat', result);
     logger.info('centre cancelled', result);
     return result;
+  }
+
+  /**
+   * One seat.allocated event per seat, in every version currently switched on (outbox, same
+   * transaction as the seats). During a shape change both versions are published side by side.
+   */
+  private async emitSeats(tx: Tx, seats: Seat[], centres: (CentreInput & { name: string })[], runId: string, versions: SeatEventVersion[]): Promise<void> {
+    const centreById = new Map(centres.map((c) => [c.id, c]));
+    const v1: SeatAllocatedV1[] = seats.map((s) => {
+      const centre = centreById.get(s.centreId)!;
+      return { ...s, centreCode: centre.code, centreName: centre.name, district: centre.district, runId };
+    });
+    if (versions.includes('v1')) await this.repo.addOutboxBatch(tx, SEAT_ALLOCATED_V1, v1);
+    if (versions.includes('v2')) await this.repo.addOutboxBatch(tx, SEAT_ALLOCATED_V2, v1.map(toV2));
   }
 
   /** Called when the worker gives up on a run (it went to the dead-letter queue). */

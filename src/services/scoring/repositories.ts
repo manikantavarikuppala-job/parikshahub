@@ -149,11 +149,33 @@ export class ScoringRepository {
       ORDER BY s.id LIMIT ${limit}`;
   }
 
+  /**
+   * Scores of the given keys in a FIXED order (application id): floating-point sums depend on order,
+   * so a rebuild from history must add them up exactly as the original run did.
+   */
   scoresForKeys(keyIds: string[]): Promise<RawRow[]> {
     return this.db.score.findMany({
       where: { keyId: { in: keyIds } },
       select: { applicationId: true, sheetId: true, keyId: true, shift: true, rawQuarters: true, wrong: true },
+      orderBy: { applicationId: 'asc' },
     });
+  }
+
+  async meritRows(runId: string): Promise<{ applicationId: string; normalised: number; rank: number }[]> {
+    const rows = await this.db.normalisedScore.findMany({ where: { runId }, select: { applicationId: true, normalised: true, rank: true } });
+    return rows.map((r) => ({ applicationId: r.applicationId, normalised: Number(r.normalised), rank: r.rank }));
+  }
+
+  /** Puts back a deleted merit list under its original run (same id, version and keys). */
+  async restoreMerit(tx: Tx, runId: string, rows: RankedRow[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      await tx.normalisedScore.createMany({
+        data: rows.slice(i, i + CHUNK).map((r) => ({
+          runId, applicationId: r.applicationId, sheetId: r.sheetId, keyId: r.keyId,
+          shift: r.shift, raw: r.raw, normalised: r.normalised, wrong: r.wrong, rank: r.rank,
+        })),
+      });
+    }
   }
 
   // ---------- re-score runs ----------
