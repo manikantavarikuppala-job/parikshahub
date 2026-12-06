@@ -6,3 +6,4 @@ CREATE DATABASE payment;
 CREATE DATABASE allocation;
 CREATE DATABASE admitcard;
 CREATE DATABASE scoring;
+CREATE DATABASE notification;

@@ -3,13 +3,16 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../generated/scoring/client';
 import { SystemClock } from '../../shared/clock';
-import { config, databaseUrl } from '../../shared/config';
+import { HttpPaymentClient } from '../../shared/clients/PaymentClient';
+import { config, databaseUrl, serviceUrl } from '../../shared/config';
+import { CircuitBreaker } from '../../shared/resilience/circuitBreaker';
 import { createApp, finishApp, listen } from '../../shared/http/app';
 import { OutboxRelay } from '../../shared/messaging/outbox';
 import { RabbitBus } from '../../shared/messaging/rabbit';
 import { S3Storage } from '../../shared/storage/s3';
 import { startConsumers } from './consumers';
-import { ScanningController, ScoringController } from './controllers';
+import { ObjectionController, ScanningController, ScoringController } from './controllers';
+import { ObjectionService } from './domain/ObjectionService';
 import { ScanningService } from './domain/ScanningService';
 import { ScoringService } from './domain/ScoringService';
 import { ScoringRepository } from './repositories';
@@ -24,12 +27,16 @@ async function main() {
   const repo = new ScoringRepository(prisma);
   const scoring = new ScoringService(repo, storage, clock, new Date(process.env.RESULTS_PUBLISH_AT ?? '2027-12-31T10:00:00+05:30'));
 
+  const objections = new ObjectionService(repo, new HttpPaymentClient(serviceUrl('payment', 4002), new CircuitBreaker('payment-service')), clock);
+
   const relay = new OutboxRelay(prisma, bus);
   relay.start();
-  await startConsumers(bus, prisma, scoring);
+  await startConsumers(bus, prisma, scoring, objections);
 
   const app = createApp({ clock, jsonLimit: '1mb' }); // answer keys are a few KB of JSON
-  app.use(scoringRoutes(new ScanningController(new ScanningService(repo, storage)), new ScoringController(scoring), config.testControls));
+  app.use(scoringRoutes(
+    new ScanningController(new ScanningService(repo, storage)), new ScoringController(scoring), new ObjectionController(objections), config.testControls,
+  ));
   finishApp(app);
   listen(app, config.port, async () => {
     relay.stop();

@@ -8,6 +8,7 @@ import { createApp, finishApp, listen } from '../../shared/http/app';
 import { OutboxRelay } from '../../shared/messaging/outbox';
 import { RabbitBus } from '../../shared/messaging/rabbit';
 import { CircuitBreaker } from '../../shared/resilience/circuitBreaker';
+import { startConsumers } from './consumers';
 import { PaymentController } from './controller';
 import { SimulatorProvider } from './providers/SimulatorProvider';
 import { Reconciler } from './reconciler';
@@ -36,6 +37,7 @@ async function main() {
   const reconciler = new Reconciler(service, repo, clock);
   relay.start();
   reconciler.start();
+  await startConsumers(bus, prisma, service);
 
   const app = createApp({ clock, rawBodyPrefix: '/webhooks' });
   app.use(paymentRoutes(new PaymentController(service)));

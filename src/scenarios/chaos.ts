@@ -51,6 +51,18 @@ export async function killService(service: string): Promise<number> {
   return list.length;
 }
 
+/**
+ * A crash and the orchestrator bringing the service back: SIGKILL, a short outage, start again.
+ * (Docker does not apply the restart policy to a container killed through its API, so the runner
+ * plays the orchestrator.) Returns how many containers were killed.
+ */
+export async function crashAndRecover(service: string, downMs = 2000): Promise<number> {
+  const killed = await killService(service);
+  await new Promise((r) => setTimeout(r, downMs));
+  await startService(service);
+  return killed;
+}
+
 export async function startService(service: string): Promise<void> {
   const list = await containersOf(service);
   await Promise.all(list.filter((c) => c.State !== 'running').map((c) => docker('POST', `/containers/${c.Id}/start`)));

@@ -67,6 +67,9 @@ document.getElementById('m').textContent=r.ok?'Done. Go back to the portal and r
   r.get('/v1/ledger/:referenceId', (req, res) => {
     res.json(sim.ledger(req.params.referenceId));
   });
+  r.post('/v1/ledger', (req, res) => {
+    res.json(sim.ledgerMany(z.array(z.string()).max(100_000).parse(req.body?.referenceIds)));
+  });
   r.get('/__faults', (_req, res) => {
     res.json(sim.faults);
   });

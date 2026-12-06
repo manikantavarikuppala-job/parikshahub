@@ -58,6 +58,14 @@ export class PaymentRepository {
     return tx.paymentOrder.update({ where: { id }, data: { status, ...(providerPaymentId ? { providerPaymentId } : {}) } });
   }
 
+  /** The order that took the money for this purpose+reference (PAID, or already being refunded). */
+  chargedOrder(tx: Tx, purpose: string, referenceId: string): Promise<(PaymentOrder & { refund: Refund | null }) | null> {
+    return tx.paymentOrder.findFirst({
+      where: { purpose, referenceId, status: { in: ['PAID', 'REFUND_PENDING', 'REFUNDED'] } },
+      include: { refund: true },
+    });
+  }
+
   createRefund(tx: Tx, orderId: string, amountPaise: number, reason: string): Promise<Refund> {
     return tx.refund.create({ data: { orderId, amountPaise, reason } });
   }

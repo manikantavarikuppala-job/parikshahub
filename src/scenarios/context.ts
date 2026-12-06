@@ -16,7 +16,7 @@ export interface CheckResult {
   detail?: string;
 }
 
-export type Db = 'application' | 'payment' | 'allocation' | 'admitcard' | 'scoring';
+export type Db = 'application' | 'payment' | 'allocation' | 'admitcard' | 'scoring' | 'notification';
 
 export class ScenarioContext {
   readonly results: CheckResult[] = [];
@@ -24,6 +24,7 @@ export class ScenarioContext {
   readonly paymentSim = process.env.PAYMENT_SIM_URL ?? 'http://localhost:4100';
   readonly scoringUrl = process.env.SCORING_URL ?? 'http://localhost:4005';
   readonly resultsUrl = process.env.RESULTS_URL ?? 'http://localhost:4006';
+  readonly messagingSim = process.env.MESSAGING_SIM_URL ?? 'http://localhost:4200';
   readonly rabbitMgmt = process.env.RABBIT_MGMT_URL ?? 'http://ph:ph@localhost:15672';
   readonly password = process.env.DEMO_STAFF_PASSWORD ?? 'Demo@12345';
   readonly redis = new Redis(config.redisUrl);

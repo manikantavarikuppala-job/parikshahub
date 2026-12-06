@@ -1,9 +1,11 @@
 import type { Request, Response } from 'express';
 import { callerOf } from '../../shared/http/internalAuth';
+import type { ObjectionService } from './domain/ObjectionService';
 import type { ScanningService } from './domain/ScanningService';
 import type { ScoringService } from './domain/ScoringService';
 import {
-  applicationIdSchema, batchCreateSchema, batchParamsSchema, keySchema, limitSchema, meritQuerySchema, reviewSchema, sheetIdSchema, sheetParamsSchema,
+  applicationIdSchema, batchCreateSchema, batchParamsSchema, decisionSchema, keySchema, limitSchema, meritQuerySchema, objectionSchema,
+  reviewSchema, sheetIdSchema, sheetParamsSchema,
 } from './validators';
 
 /** Scanning hubs: batches and sheet uploads. */
@@ -24,6 +26,28 @@ export class ScanningController {
     const image = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const outcome = await this.scanning.upload(batchId, sheetId, image);
     res.status(outcome === 'STORED' ? 201 : 200).json({ sheetId, outcome });
+  };
+}
+
+/** Objections: candidates file and pay; subject experts (admin role) decide per question. */
+export class ObjectionController {
+  constructor(private readonly objections: ObjectionService) {}
+
+  file = async (req: Request, res: Response) => {
+    res.status(201).json(await this.objections.file(callerOf(res).userId, objectionSchema.parse(req.body)));
+  };
+
+  mine = async (_req: Request, res: Response) => {
+    res.json(await this.objections.mine(callerOf(res).userId));
+  };
+
+  decide = async (req: Request, res: Response) => {
+    const { shift, question, outcome, note } = decisionSchema.parse(req.body);
+    res.json(await this.objections.decide(shift, question, outcome, note));
+  };
+
+  stats = async (_req: Request, res: Response) => {
+    res.json(await this.objections.stats());
   };
 }
 

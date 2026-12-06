@@ -74,6 +74,12 @@ flowchart LR
   SCORE --- DB5[(scoring DB)]
   CW --> S3[(object store:<br/>photos, PDFs, sheet images)]
   SW --> S3
+  G --> NOTIF[notification]
+  Broker --> NOTIF
+  NW[notification-worker] --> MSIM[SMS / WhatsApp simulator]
+  MSIM -->|signed receipts| G
+  NOTIF --- DB6[(notification DB)]
+  NW --- DB6
   G --> RES[results]
   Broker --> RES
   RES -->|copy merit pages before publication| SCORE
@@ -110,6 +116,7 @@ One candidate's path, all through events:
 | admitcard (+ worker) | candidate/seat copies, card versions, PDFs | bursty CPU work (9 lakh PDFs) that scales on its own |
 | scoring (+ worker) | sheets, keys, scores, normalisation, merit ranks | night-time ingest of ~2 lakh images, re-scoring sagas |
 | results | Redis read model of published revisions | result day is ~20 lakh reads in an hour; it must scale out alone and not depend on scoring |
+| notification (+ worker) | contacts (phones), campaigns, one row per message and channel | 9 lakh messages at a vendor's pace (2.5 hours of SMS); the only place besides the application service that holds phone numbers |
 
 Workers are separate processes from their service's API, so a 9-lakh run never slows the API, and
 `docker compose up --scale <worker>=N` scales them independently. Every service has its own database
@@ -170,6 +177,18 @@ is live, so the switch happens at the exact second. Corrections are new revision
 reason; candidates see every revision they were shown. The read model can always be rebuilt from
 scoring's versioned history.
 
+**ADR-8c Objections reuse the payment service.** The scoring service owns objections and asks the
+payment service for an `OBJECTION_FEE` order through the same internal client as application fees.
+The experts' per-question decision is a final row; upheld objections emit `objection.upheld.v1`
+(outbox) and the payment service creates at most one refund per order, performed by the reconciler with
+a fixed idempotency key. The money truth is checked against the provider's ledger, not our tables.
+
+**ADR-8d Notifications as a database queue with a shared rate.** One row per candidate, topic and
+channel (unique), claimed with `SKIP LOCKED`; a Redis counter per clock second keeps all workers under
+the vendor's 100/s; our row id is the vendor's idempotency key. Silent drops are detected by missing
+delivery receipts and only those candidates get a WhatsApp message (the cost lever). A broker queue was
+not used here because the state per message (sent, receipt, fallback) has to be queried anyway.
+
 **ADR-9 Only the gateway knows JWTs.** Services trust identity headers only with the internal token,
 and they are not published outside the Docker network. A token version in Redis lets a phone change
 revoke all older tokens with one lookup per request.
@@ -193,7 +212,7 @@ every service with a different entry command.
 | 6 All sheets scored with final key before publish; no early results | normalisation waits for zero pending sheets and no running re-score; only normalised versions reach the read model; lookups refuse before the scheduled minute (Clock) |
 | 7 No silent changes to published results | a published revision is never edited: a correction is a new revision with a mandatory reason, and lookups return the full revision history. Department notification of corrections is not built |
 | 8 Replaced card invalid everywhere | SUPERSEDED in the same transaction as the new version; QR verify answers REVOKED |
-| 9 Notify at least once, no duplicate per channel | not built |
+| 9 Notify at least once, no duplicate per channel | unique (candidate, topic, channel) rows; row id as the vendor's idempotency key; receipt timeout triggers the WhatsApp fallback |
 | 10 Own data only | gateway roles + services use the caller id from the gateway, never an id from the URL |
 
 ## 7. Scenario status
@@ -208,11 +227,11 @@ every service with a different entry command.
 | 6 | Downloads during generation | Partial | status endpoint (QUEUED/READY); no load test yet |
 | 7 | Upload breaks, duplicate batch | **Pass** | scenario runner |
 | 8 | Unreadable sheets to people | **Works** | runner scenarios 7 and 10 (review queue, manual resolution, normalisation waits) |
-| 9 | Objections and refunds | Not built | payment service already supports OBJECTION_FEE and idempotent refunds |
+| 9 | Objections and refunds | **Pass** | scenario runner: 12,000 objections paid (with duplicate callbacks), a decision submitted three times, payment service crashed mid-refunds; the provider's ledger shows every upheld objection refunded exactly once and no rejected one refunded |
 | 10 | Revised key | **Pass** | scenario runner |
 | 11 | Scoring worker crashes mid re-score | **Pass** | scenario runner: worker killed after 500 of 2,181 sheets; resumed from the checkpoint, every sheet processed exactly once |
 | 12 | Results at the exact minute, survive scoring outage | **Pass** | scenario runner (scoring + worker stopped before the minute) and load test (~3,950 lookups/s on one container, p99 47 ms) |
-| 13 | 9 lakh SMS with drops, fallback channel | Not built | |
+| 13 | 9 lakh SMS with drops, fallback channel | **Pass** (scaled to 3,000) | scenario runner: every candidate reached, the 51 silently dropped SMS reached on WhatsApp and nobody else, at most one message per phone per channel, vendor never above 100/s, worker crashed mid-run |
 | 14 | Corrected revision to departments | Not built | |
 | 15 | Late, out-of-order attendance | Not built | |
 | 16 | Corrupt image | **Pass** | runner scenario 7 (dead-lettered, moved to review, rest unaffected) |
@@ -234,10 +253,12 @@ every service with a different entry command.
 
 ## 9. Known bugs, gaps and trade-offs
 
-- Not built: notifications (SMS/WhatsApp, including telling candidates moved by a centre cancellation),
-  department webhooks, objections, attendance, event v2 consumer, merit list rebuild (scenarios 9, 13-15,
-  18).
-- The web portal (React + Vite) is deliberately thin: it exists to try the flows, not as a product UI.
+- Not built: department webhooks (14), late attendance (15), an event v2 consumer (17), merit list
+  rebuild (18). Centre cancellations and results don't trigger campaigns automatically yet: an admin
+  starts a notification campaign per topic.
+- A phone number changed after confirmation is not yet propagated to the notification service.
+- The web portal (React + Vite) covers every flow (candidate journey, result lookup, QR verification,
+  admin control room) but has had no accessibility audit, translations or end-to-end UI tests.
 - Demo mode returns OTPs in the API response because SMS/email are simulated; production builds
   (`NODE_ENV=production`) have no test sink, so the codes never leave the server.
 - Admit card downloads go through the service; production should hand out pre-signed URLs (see
@@ -249,8 +270,10 @@ every service with a different entry command.
 - Rate limiting is a fixed window (a burst at a window boundary can reach twice the limit).
 - Circuit breakers are per process, not shared between gateway copies.
 - The scenario runner resets exam data and mounts the Docker socket: test environments only.
-- Candidate names travel in events between services (needed for cards); phone, email and DOB do not
-  leave the application service except DOB inside `application.confirmed.v1` for future tie-breaks.
+- `application.confirmed.v1` carries the candidate's name (admit cards), date of birth (merit
+  tie-break, result lookup) and phone (notifications only). Every consumer keeps only the fields it
+  needs; email never leaves the application service. Production would encrypt PII in transit on the
+  broker and at rest.
 - Demo secrets (internal token, JWT secret, OTP pepper, store keys) are development defaults in
   `docker-compose.yml`; production values must come from the environment.
 
@@ -275,4 +298,9 @@ runner, which audits the databases directly. The runner found real bugs that wer
 - a repeated seat event returned early without making sure the candidate had an admit card;
 - `pg_advisory_xact_lock` returns void, which Prisma could not read, failing every allocation commit
   (caught on the first live run; the run correctly went to FAILED after 3 attempts with nothing written);
-- corrupt sheet images reached the dead-letter queue but stayed invisible to reviewers.
+- corrupt sheet images reached the dead-letter queue but stayed invisible to reviewers;
+- provider callbacks were rate limited at the gateway (600 per minute per IP) during 12,000 objection
+  payments: every order still ended PAID through the reconciler, but late, so the webhook limit was
+  raised (the signature is what makes those calls trustworthy);
+- the refund reconciler handled 100 refunds per 5 s tick, too slow for thousands of upheld objections;
+  a full batch now triggers the next tick immediately.

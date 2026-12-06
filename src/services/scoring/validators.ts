@@ -21,7 +21,21 @@ export const reviewSchema = z.object({
   responses: z.array(option.nullable()).length(QUESTIONS),
 });
 
-export const sheetIdSchema = z.object({ sheetId: id });
+export const objectionSchema = z.object({
+  shift: z.number().int().min(1).max(3),
+  question: z.number().int().min(1).max(QUESTIONS),
+  claimedAnswer: option.nullable().default(null),
+  reason: z.string().trim().min(5).max(1000),
+}).strict();
+
+export const decisionSchema = z.object({
+  shift: z.number().int().min(1).max(3),
+  question: z.number().int().min(1).max(QUESTIONS),
+  outcome: z.enum(['UPHELD', 'REJECTED']),
+  note: z.string().min(3).max(1000),
+}).strict();
+
+export const sheetIdSchema =z.object({ sheetId: id });
 export const applicationIdSchema = z.object({ applicationId: z.string().min(1) });
 export const meritQuerySchema = z.object({
   version: z.coerce.number().int().min(1),

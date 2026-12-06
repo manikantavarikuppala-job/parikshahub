@@ -122,6 +122,43 @@ model NormalisedScore {
   @@map("normalised_scores")
 }
 
+enum ObjectionStatus {
+  AWAITING_PAYMENT
+  PAID
+  UPHELD // fee refunded
+  REJECTED
+}
+
+// A candidate's objection to one question of their shift's provisional key (Rs 100 each).
+model Objection {
+  id            String          @id @default(uuid())
+  applicationId String          @map("application_id")
+  userId        String          @map("user_id")
+  shift         Int
+  question      Int
+  claimedAnswer String?         @map("claimed_answer")
+  reason        String
+  status        ObjectionStatus @default(AWAITING_PAYMENT)
+  createdAt     DateTime        @default(now()) @map("created_at")
+  decidedAt     DateTime?       @map("decided_at")
+
+  @@unique([applicationId, shift, question]) // one objection per candidate per question
+  @@index([shift, question, status])
+  @@map("objections")
+}
+
+// The subject experts' decision on a question: final, one per question.
+model ObjectionDecision {
+  shift     Int
+  question  Int
+  outcome   String // UPHELD | REJECTED
+  note      String
+  decidedAt DateTime @default(now()) @map("decided_at")
+
+  @@id([shift, question])
+  @@map("objection_decisions")
+}
+
 model Outbox {
   id        String    @id
   seq       BigInt    @unique @default(autoincrement())

@@ -17,6 +17,11 @@ x-app: &app
     ALLOCATION_DATABASE_URL: postgres://ph:ph@postgres:5432/allocation
     ADMITCARD_DATABASE_URL: postgres://ph:ph@postgres:5432/admitcard
     SCORING_DATABASE_URL: postgres://ph:ph@postgres:5432/scoring
+    NOTIFICATION_DATABASE_URL: postgres://ph:ph@postgres:5432/notification
+    NOTIFICATION_URL: http://notification:3000
+    MESSAGING_SIM_URL: http://messaging-sim:3000
+    SMS_RECEIPT_TIMEOUT_MS: "10000" # demo: SMS without a receipt after 10 s -> WhatsApp (production: minutes)
+    SEND_CLAIM_TIMEOUT_MS: "15000"
     APPLICATION_URL: http://application:3000
     PAYMENT_URL: http://payment:3000
     ALLOCATION_URL: http://allocation:3000
@@ -86,7 +91,19 @@ services:
     environment: { <<: *app-env, SERVICE_NAME: results }
     command: ["node", "--import", "tsx", "src/services/results/main.ts"]
 
+  notification:
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: notification }
+    command: ["sh", "-c", "npx prisma migrate deploy --config prisma/notification.config.ts && exec node --import tsx src/services/notification/main.ts"]
+
   # ---------- workers ----------
+  notification-worker:
+    <<: *worker
+    environment: { <<: *app-env, SERVICE_NAME: notification-worker }
+    command: ["node", "--import", "tsx", "src/services/notification/worker.ts"]
+    depends_on:
+      notification: { condition: service_healthy }
+
   scoring-worker:
     <<: *worker
     environment: { <<: *app-env, SERVICE_NAME: scoring-worker }
@@ -116,6 +133,12 @@ services:
     ports: ["4100:3000"] # the candidate's browser opens the checkout page
     depends_on: {}
 
+  messaging-sim: # SMS (100/s, 2% silent drops) and WhatsApp (late receipts) vendors
+    <<: *app
+    environment: { <<: *app-env, SERVICE_NAME: messaging-sim }
+    command: ["node", "--import", "tsx", "src/simulators/messaging/main.ts"]
+    depends_on: {}
+
   # One-off tools on the internal network (not started by "up"):
   #   docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 4 7 10 --seed demo --size 2000
   #   docker compose run --rm tools node --import tsx src/simulators/scanningHub/main.ts --limit 500
@@ -131,6 +154,7 @@ services:
       GATEWAY_URL: http://gateway:3000
       PAYMENT_SIM_URL: http://payment-sim:3000
       RABBIT_MGMT_URL: http://ph:ph@rabbitmq:15672
+      MESSAGING_SIM_URL: http://messaging-sim:3000
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     command: ["node", "--import", "tsx", "src/scenarios/run.ts"]

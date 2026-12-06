@@ -5,7 +5,7 @@ import { badRequest, conflict, notFound } from '../../../shared/http/errors';
 import { logger } from '../../../shared/logger';
 import { addToOutbox } from '../../../shared/messaging/outbox';
 import type { FileStorage } from '../../../shared/storage/s3';
-import type { PaymentClient, PaymentOrderView } from '../adapters/PaymentClient';
+import type { PaymentClient, PaymentOrderView } from '../../../shared/clients/PaymentClient';
 import type { ApplicationRepository, Tx } from '../repositories';
 import { assertWindowOpen, type RegistrationWindow } from './registrationWindow';
 
@@ -123,6 +123,7 @@ export class ApplicationService {
     await addToOutbox(tx, APPLICATION_CONFIRMED, {
       applicationId: app.id,
       userId: app.userId, // lets the admit card service find "my card" for a logged-in candidate
+      phone: await this.repo.phoneOf(tx, app.userId), // only the notification service keeps it
       name: app.name,
       dob: app.dob?.toISOString().slice(0, 10),
       districts: app.districts,

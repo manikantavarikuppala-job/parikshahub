@@ -96,6 +96,10 @@ export class ApplicationRepository {
     return count === 1 ? tx.application.findUnique({ where: { id } }) : null;
   }
 
+  async phoneOf(tx: Tx, userId: string): Promise<string | null> {
+    return (await tx.user.findUnique({ where: { id: userId }, select: { phone: true } }))?.phone ?? null;
+  }
+
   setPhoto(tx: Tx, id: string, photoKey: string): Promise<Application> {
     return tx.application.update({ where: { id }, data: { photoKey, photoVersion: { increment: 1 } } });
   }

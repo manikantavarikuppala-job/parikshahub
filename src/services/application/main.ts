@@ -10,7 +10,7 @@ import { RabbitBus } from '../../shared/messaging/rabbit';
 import { CircuitBreaker } from '../../shared/resilience/circuitBreaker';
 import { S3Storage } from '../../shared/storage/s3';
 import { OtpTestSink, SimulatedNotifier } from './adapters/Notifier';
-import { HttpPaymentClient } from './adapters/PaymentClient';
+import { HttpPaymentClient } from '../../shared/clients/PaymentClient';
 import { RedisTokenVersionStore } from './adapters/TokenVersionStore';
 import { startConsumers } from './consumers';
 import { ApplicationController } from './controllers/ApplicationController';

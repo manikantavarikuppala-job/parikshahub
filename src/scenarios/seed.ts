@@ -33,7 +33,9 @@ export async function resetExamData(ctx: ScenarioContext): Promise<void> {
   await Promise.all([
     ctx.sql('allocation', 'TRUNCATE candidates, seat_allocations, unallocated, allocation_runs, outbox; UPDATE centres SET cancelled = false WHERE cancelled'),
     ctx.sql('admitcard', 'TRUNCATE candidates, seats, admit_cards, outbox'),
-    ctx.sql('scoring', 'TRUNCATE exam_candidates, upload_batches, sheets, answer_keys, scores, rescore_runs, normalisation_runs, normalised_scores, outbox'),
+    ctx.sql('scoring', 'TRUNCATE exam_candidates, upload_batches, sheets, answer_keys, scores, rescore_runs, normalisation_runs, normalised_scores, objections, objection_decisions, outbox'),
+    ctx.sql('notification', 'TRUNCATE contacts, campaigns, messages'),
+    fetch(`${ctx.messagingSim}/__reset`, { method: 'POST' }),
   ]);
   const dlqs = Object.keys(await ctx.queueDepths(/\.dlq$/));
   const resultKeys = await ctx.redis.keys('results:*'); // results read model (test data only)
@@ -44,6 +46,7 @@ export interface SeededCandidate {
   applicationId: string;
   userId: string;
   dob: string; // YYYY-MM-DD
+  phone: string;
   districts: number[];
   needsAccessibility: boolean;
   needsScribe: boolean;
@@ -64,6 +67,7 @@ export async function seedCandidates(ctx: ScenarioContext, n: number): Promise<S
       applicationId: seededUuid(`${ctx.seed}:app:${i}`),
       userId: seededUuid(`${ctx.seed}:user:${i}`),
       dob: born.toISOString().slice(0, 10),
+      phone: String(7_000_000_000 + i),
       districts: [...prefs],
       needsAccessibility: r < 0.05,
       needsScribe: r < 0.01,
@@ -86,6 +90,7 @@ export async function seedCandidates(ctx: ScenarioContext, n: number): Promise<S
       INSERT INTO exam_candidates (application_id, user_id, dob)
       SELECT id, uid, d::date FROM unnest($1::text[], $2::text[], $3::text[]) AS u(id, uid, d)`,
     [ids, list.map((c) => c.userId), list.map((c) => c.dob)]),
+    ctx.sql('notification', `INSERT INTO contacts (application_id, phone) SELECT * FROM unnest($1::text[], $2::text[])`, [ids, list.map((c) => c.phone)]),
   ]);
   return list;
 }

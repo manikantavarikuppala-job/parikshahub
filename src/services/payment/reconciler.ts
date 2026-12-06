@@ -24,12 +24,14 @@ export class Reconciler {
 
   start(): void {
     const tick = async () => {
+      let busy = false;
       try {
-        await this.runOnce();
+        busy = (await this.runOnce()) >= this.batch;
       } catch (err) {
         logger.error('reconciler tick failed', { error: String(err) });
       }
-      this.timer = setTimeout(tick, this.intervalMs);
+      // A full batch means there is a backlog (e.g. thousands of refunds): go again right away.
+      this.timer = setTimeout(tick, busy ? 0 : this.intervalMs);
     };
     this.timer = setTimeout(tick, this.intervalMs);
   }
@@ -38,7 +40,8 @@ export class Reconciler {
     clearTimeout(this.timer);
   }
 
-  async runOnce(): Promise<void> {
+  /** Returns the size of the larger of the two batches handled (so the caller can tell a backlog). */
+  async runOnce(): Promise<number> {
     const now = this.clock.now();
     const [stale, refunds] = await Promise.all([
       this.repo.unsettled(new Date(now.getTime() - this.staleAfterMs), new Date(now.getTime() - 24 * 3_600_000), this.batch),
@@ -51,5 +54,6 @@ export class Reconciler {
       ...refunds.map((r) => this.service.processRefund(r, now).catch((err) =>
         logger.warn('refund attempt failed, will retry', { orderId: r.orderId, error: String(err) }))),
     ]);
+    return Math.max(stale.length, refunds.length);
   }
 }

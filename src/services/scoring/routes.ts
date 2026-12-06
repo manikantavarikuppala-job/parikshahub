@@ -1,8 +1,8 @@
 import express, { Router } from 'express';
 import { allowRoles, requireInternal } from '../../shared/http/internalAuth';
-import type { ScanningController, ScoringController } from './controllers';
+import type { ObjectionController, ScanningController, ScoringController } from './controllers';
 
-export function scoringRoutes(scan: ScanningController, score: ScoringController, testControls: boolean): Router {
+export function scoringRoutes(scan: ScanningController, score: ScoringController, objections: ObjectionController, testControls: boolean): Router {
   const r = Router();
   r.use(requireInternal);
 
@@ -19,6 +19,11 @@ export function scoringRoutes(scan: ScanningController, score: ScoringController
   r.get('/scores/status', allowRoles('admin', 'service'), score.status);
   r.get('/scores/me', allowRoles('candidate'), score.myScores); // only after the publication minute
   r.get('/scores/candidates/:applicationId', allowRoles('admin', 'service'), score.explanation);
+
+  r.post('/objections', allowRoles('candidate'), objections.file);
+  r.get('/objections/me', allowRoles('candidate'), objections.mine);
+  r.post('/objections/decisions', admin, objections.decide);
+  r.get('/objections/stats', admin, objections.stats);
 
   // INTERNAL: the results service copies a normalisation version, page by page, into its read model.
   r.get('/internal/merit/:version', allowRoles('service'), score.meritPage);

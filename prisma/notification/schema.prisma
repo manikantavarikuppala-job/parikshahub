@@ -1,0 +1,72 @@
+// Notification service database: who to reach, and every message per channel.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../../src/generated/notification"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Channel {
+  SMS
+  WHATSAPP
+}
+
+enum MessageStatus {
+  QUEUED
+  SENDING // claimed by a worker; reclaimed if the worker dies
+  SENT // vendor accepted it; waiting for a delivery receipt
+  DELIVERED
+  FAILED // the vendor kept refusing it
+}
+
+// From application.confirmed.v1
+model Contact {
+  applicationId String @id @map("application_id")
+  phone         String
+
+  @@map("contacts")
+}
+
+model Campaign {
+  id        String   @id @default(uuid())
+  topic     String   @unique // e.g. RESULT_REV_1: one campaign per topic, ever
+  text      String
+  total     Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("campaigns")
+}
+
+model Message {
+  id              String        @id @default(uuid()) // also our idempotency key at the vendor
+  campaignId      String        @map("campaign_id")
+  topic           String
+  applicationId   String        @map("application_id")
+  channel         Channel
+  phone           String
+  status          MessageStatus @default(QUEUED)
+  vendorMessageId String?       @unique @map("vendor_message_id")
+  attempts        Int           @default(0)
+  createdAt       DateTime      @default(now()) @map("created_at")
+  claimedAt       DateTime?     @map("claimed_at")
+  sentAt          DateTime?     @map("sent_at")
+  deliveredAt     DateTime?     @map("delivered_at")
+
+  @@unique([applicationId, topic, channel]) // never the same notification twice on one channel
+  @@index([channel, status, createdAt])
+  @@index([channel, status, sentAt])
+  @@map("messages")
+}
+
+model ProcessedMessage {
+  messageId   String   @map("message_id")
+  consumer    String
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([messageId, consumer])
+  @@map("processed_messages")
+}

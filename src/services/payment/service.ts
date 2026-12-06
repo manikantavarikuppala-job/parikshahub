@@ -3,7 +3,7 @@ import { conflict, notFound, unauthorized } from '../../shared/http/errors';
 import { logger } from '../../shared/logger';
 import { addToOutbox } from '../../shared/messaging/outbox';
 import type { PaymentProvider, ProviderResult } from './providers/PaymentProvider';
-import type { PaymentRepository } from './repository';
+import type { PaymentRepository, Tx } from './repository';
 import { nextStatus } from './stateMachine';
 
 export const PAYMENT_SUCCEEDED = 'payment.succeeded.v1';
@@ -117,6 +117,19 @@ export class PaymentService {
         logger.error('ALERT amount mismatch, needs review', { orderId: order.id, expected: order.amountPaise, got: result.amountPaise });
       }
     });
+  }
+
+  /**
+   * Another service asks for the fee of a purpose+reference back (e.g. an upheld objection).
+   * Runs inside the inbox transaction. At most one refund per order exists (unique order id), so a
+   * repeated request does nothing; the reconciler performs it with a fixed idempotency key.
+   */
+  async requestRefund(tx: Tx, purpose: string, referenceId: string, reason: string): Promise<void> {
+    const order = await this.repo.chargedOrder(tx, purpose, referenceId);
+    if (!order) throw new Error(`no paid order for ${purpose} ${referenceId}`); // retried, then dead-lettered
+    if (order.refund) return;
+    await this.repo.createRefund(tx, order.id, order.amountPaise, reason);
+    await this.repo.updateStatus(tx, order.id, 'REFUND_PENDING');
   }
 
   /** Reconciler: ask the provider about an order whose callback never arrived. */

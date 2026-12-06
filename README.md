@@ -54,7 +54,7 @@ curl -s localhost:8080/api/allocation/demand -H "Authorization: Bearer $TOKEN"
 docker compose run --rm tools npx vitest run
 
 # Scenario runner: drives the running system, injects faults, audits every invariant in the databases
-docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 10 11 12 --seed demo --size 2000
+docker compose run --rm tools node --import tsx src/scenarios/run.ts 1 2 3 4 5 7 9 10 11 12 13 --seed demo --size 2000
 ```
 
 The runner prints PASS/FAIL per check and exits non-zero on any failure. The same `--seed` gives the
@@ -69,9 +69,11 @@ scores) and must only be pointed at a test environment.**
 | 4 | SIGKILL of the admit card worker mid-run | every seat has a READY card, one current card per candidate, nothing dead-lettered |
 | 5 | a photo update arrives while the bulk card run is far from done | the reissued card is READY while bulk cards are still queued, old card superseded, nobody else regenerated |
 | 7 | upload drops after 120 sheets and resumes, a batch uploaded twice, unreadable and corrupt images | one row per sheet, every batch complete, duplicates stored nothing, unreadable/corrupt sheets go to people, corrupt ones dead-lettered |
+| 9 | 12,000 objections paid with duplicate callbacks; a decision sent three times; payment service crashed mid-refunds | one paid order per objection, decisions final and idempotent, provider ledger: upheld refunded exactly once, rejected kept |
 | 10 | revised key: 3 answers changed, 1 question dropped | every affected sheet re-scored once, other shifts untouched, normalisation recomputed and traceable, candidate explanation adds up |
 | 11 | SIGKILL of the scoring worker in the middle of re-scoring a shift | resumed from the checkpoint, every sheet processed exactly once, none skipped |
 | 12 | scoring service and worker stopped before the publication minute | merit ranks 1..N in tie-break order, nothing visible before the minute, everything visible at it while scoring is down, wrong DOB looks like "not found", no double publication |
+| 13 | SMS vendor at 100/s silently dropping ~2%; notification worker crashed mid-run | every candidate reached, dropped SMS reached on WhatsApp and nobody else, at most one message per phone per channel, vendor never above its limit |
 
 Load test for result lookups (after scenario 12 has published results):
 

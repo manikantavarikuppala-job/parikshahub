@@ -365,6 +365,55 @@ paths:
       summary: Normalise now if safe (admin). Answers WAITING with the reason otherwise.
       responses:
         '200': { description: 'DONE / UNCHANGED / WAITING' }
+  /objections:
+    post:
+      summary: Object to a question of my shift's provisional key (candidate). Rs 100; idempotent per question.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [shift, question, reason], properties: { shift: { type: integer }, question: { type: integer, minimum: 1, maximum: 150 }, claimedAnswer: { type: string, enum: [A, B, C, D] }, reason: { type: string } } } } }
+      responses:
+        '201': { description: Filed, content: { application/json: { schema: { type: object, properties: { objectionId: { type: string }, status: { type: string }, order: { $ref: '#/components/schemas/Order' } } } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /objections/me:
+    get:
+      summary: My objections and their status (candidate)
+      responses:
+        '200': { description: List }
+  /objections/decisions:
+    post:
+      summary: Decide a question (admin, subject experts). Final; upheld objections are refunded exactly once.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [shift, question, outcome, note], properties: { shift: { type: integer }, question: { type: integer }, outcome: { type: string, enum: [UPHELD, REJECTED] }, note: { type: string } } } } }
+      responses:
+        '200': { description: 'Applied: { shift, question, outcome, affected }' }
+        '409': { $ref: '#/components/responses/Error' }
+  /objections/stats:
+    get:
+      summary: Objections by status (admin)
+      responses:
+        '200': { description: Counts }
+  /notifications/campaigns:
+    post:
+      summary: Notify every confirmed candidate (admin). One campaign per topic.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [topic, text], properties: { topic: { type: string, pattern: '^[A-Z0-9_]{3,60}$' }, text: { type: string } } } } }
+      responses:
+        '201': { description: 'Queued: { id, topic, total }' }
+        '409': { $ref: '#/components/responses/Error' }
+  /notifications/campaigns/{topic}:
+    get:
+      summary: Delivery progress per channel and status, candidates reached (admin)
+      parameters: [{ name: topic, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Stats }
+  /notifications/webhooks/{channel}:
+    post:
+      summary: Vendor delivery receipt (signed; see docs/events.md)
+      security: []
+      parameters: [{ name: channel, in: path, required: true, schema: { type: string, enum: [sms, whatsapp] } }]
+      responses:
+        '200': { description: Recorded (repeats included) }
+        '404': { description: Message id not known yet; the vendor retries }
   /results/publications:
     post:
       summary: Schedule a prepared revision to go live at publishAt (admin). Corrections need a reason.

@@ -12,9 +12,11 @@ import { scenario3 } from './s03-centre-cancel';
 import { scenario4 } from './s04-admitcards';
 import { scenario5 } from './s05-photo-reissue';
 import { scenario7 } from './s07-upload';
+import { scenario9 } from './s09-objections';
 import { scenario10 } from './s10-revised-key';
 import { scenario11 } from './s11-rescore-crash';
 import { scenario12 } from './s12-results';
+import { scenario13 } from './s13-notifications';
 
 const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => Promise<void> }> = {
   1: { title: 'Payment: timeout + duplicate/late/lying callbacks', run: scenario1 },
@@ -23,9 +25,11 @@ const SCENARIOS: Record<string, { title: string; run: (ctx: ScenarioContext) => 
   4: { title: 'Admit cards: worker killed mid-run', run: scenario4 },
   5: { title: 'Photo updated during the bulk run: urgent reissue', run: scenario5 },
   7: { title: 'Scanning: broken upload resumes, duplicate batch', run: scenario7 },
+  9: { title: 'Objections: 12,000 paid, upheld ones refunded exactly once', run: scenario9 },
   10: { title: 'Revised key: re-score, re-normalise, explain', run: scenario10 },
   11: { title: 'Re-scoring: scoring worker crashes mid-run', run: scenario11 },
   12: { title: 'Results: embargo to the minute, served with scoring down', run: scenario12 },
+  13: { title: 'Notifications: SMS 100/s with silent drops, WhatsApp fallback', run: scenario13 },
 };
 
 async function main() {

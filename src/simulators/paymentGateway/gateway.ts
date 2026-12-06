@@ -109,6 +109,23 @@ export class PaymentGatewaySim {
     return { referenceId, captures, capturedPaise, refundedPaise, netPaise: capturedPaise - refundedPaise };
   }
 
+  /** Ledger for many references in one pass over the orders: O(orders + references). */
+  ledgerMany(referenceIds: string[]) {
+    const wanted = new Set(referenceIds);
+    const out = new Map<string, { referenceId: string; captures: number; capturedPaise: number; refundedPaise: number; netPaise: number }>();
+    for (const id of wanted) out.set(id, { referenceId: id, captures: 0, capturedPaise: 0, refundedPaise: 0, netPaise: 0 });
+    for (const o of this.orders.values()) {
+      if (o.status !== 'captured' || !wanted.has(o.referenceId)) continue;
+      const row = out.get(o.referenceId)!;
+      const refunded = this.refundedByPayment.get(o.paymentId!) ?? 0;
+      row.captures++;
+      row.capturedPaise += o.amountPaise;
+      row.refundedPaise += refunded;
+      row.netPaise += o.amountPaise - refunded;
+    }
+    return [...out.values()];
+  }
+
   private scheduleWebhooks(order: Order): void {
     if (this.faults.dropCallback) return;
     const f = this.faults;
