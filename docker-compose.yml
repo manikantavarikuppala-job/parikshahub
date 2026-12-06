@@ -32,9 +32,14 @@ x-app: &app
     SCORING_URL: http://scoring:3000
     RESULTS_URL: http://results:3000
     GATEWAY_SIM_URL: http://payment-sim:3000
-    GATEWAY_SIM_PUBLIC_URL: http://localhost:4100
+    GATEWAY_SIM_PUBLIC_URL: ${GATEWAY_SIM_PUBLIC_URL:-http://localhost:4100}
     PUBLIC_API_URL: http://gateway:3000 # how the payment simulator reaches our webhook
-    PUBLIC_BASE_URL: http://localhost:8080 # what people see (QR codes on admit cards)
+    PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080} # what people see (QR codes on admit cards)
+    # Secrets: development defaults here; on a server they come from a .env file next to this one.
+    INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-internal-token}
+    JWT_SECRET: ${JWT_SECRET:-dev-jwt-secret}
+    OTP_PEPPER: ${OTP_PEPPER:-dev-otp-pepper}
+    DEMO_STAFF_PASSWORD: ${DEMO_STAFF_PASSWORD:-Demo@12345}
     PORT: "3000"
   healthcheck:
     test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

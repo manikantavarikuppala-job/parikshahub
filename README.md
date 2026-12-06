@@ -125,10 +125,11 @@ src/
     payment/          payment orders, provider adapter, webhooks, reconciler, refunds
     allocation/       demand report, deterministic seat allocation (+ worker)
     admitcard/        versioned admit cards, QR verification (+ worker)
-    scoring/          sheet uploads, answer keys, scoring, re-scoring, normalisation, merit (+ worker)
+    scoring/          sheets, attendance, answer keys, objections, (re-)scoring, normalisation, merit (+ worker)
     results/          result lookups from a Redis read model, publication embargo and revisions
-  shared/             infrastructure only: RabbitMQ bus, outbox, inbox, logger, clock, HTTP, resilience
-  simulators/         payment gateway, scanning hub
+    notification/     SMS/WhatsApp campaigns and department deliveries (+ worker)
+  shared/             infrastructure only: RabbitMQ bus, outbox, inbox, contracts, clients, logger, clock, HTTP, resilience
+  simulators/         payment gateway, scanning hub, SMS/WhatsApp vendors, department servers
   scenarios/          scenario runner
   loadtest/           result lookup load test
 prisma/<service>/     one schema and migration history per service database
@@ -143,6 +144,18 @@ docs/                 solution, events, OpenAPI, operations
 - [docs/events.md](docs/events.md): every event and queue, shapes, producers, consumers, retry rules
 - [docs/openapi.yaml](docs/openapi.yaml): public API
 - [docs/operations.md](docs/operations.md): deployment, admit card release and result day, numbers
+
+## Deploy (one server)
+
+```bash
+# On a fresh Ubuntu / Oracle Linux VM (4 vCPU, 8+ GB RAM), ports 80 and 4100 open:
+curl -fsSL https://raw.githubusercontent.com/manikantavarikuppala-job/parikshahub/main/deploy/setup-vm.sh | bash
+```
+
+The script installs Docker, clones the repo, writes `.env` with the server's address and fresh random
+secrets (never committed), and starts `docker-compose.yml` + `docker-compose.deploy.yml`. The override
+publishes only the portal/API (port 80) and the checkout simulator (4100); databases, broker, cache and
+object store stay on the internal network.
 
 ## Live deployment and video
 
