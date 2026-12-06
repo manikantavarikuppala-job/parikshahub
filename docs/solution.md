@@ -27,6 +27,19 @@ From the "what we heard" notes and last year's failures:
 | R11 | One public entry point with authentication, roles, rate limits and circuit breakers; internal endpoints unreachable from outside. | My own security requirement |
 | R12 | Candidate accounts are verified: phone and email OTPs at registration; a phone change needs the new number's OTP, alerts the old number and email, and logs out every session. | My own requirement (helpdesk, identity) |
 
+### Scope assumptions (things a real application form has that the brief does not ask for)
+
+| Not modelled | Why it matters | What I assumed |
+|---|---|---|
+| Category / reservation (SC, ST, BC, EWS), gender, ex-servicemen, disability percentage | Real selection fills reserved posts first; it changes who each department selects | Selection is purely by merit rank; reservations are out of scope and would be a selection step after merit |
+| Post preferences (which departments a candidate wants) | Real allocation of selected candidates to departments follows preferences | Departments take consecutive merit bands in code order |
+| Educational qualification, age limits, eligibility check | Ineligible applicants should be rejected before allocation | Every confirmed applicant is eligible |
+| Proof for the fee waiver (caste/income certificate) | A self-declared waiver lets anyone skip the fee | The waiver is self-declared; verification would be a document check before confirmation |
+| ID proof, signature, address | Identity at the exam gate | The photo and the QR-verified admit card are the identity check |
+
+Open question for the board: which of these must be in the first release? Reservations and waiver
+verification change correctness (who is selected, who pays); the rest is form content.
+
 ## 3. Conflicts, open questions and what I decided
 
 | Conflict / question | Decision |
@@ -271,9 +284,10 @@ every service with a different entry command.
 - **Scenario runner** (`src/scenarios/`): drives the running system through the gateway, injects
   faults (simulator switches, SIGKILL or stop through the Docker socket, broken/duplicate uploads,
   corrupt images, offline centres syncing late) and audits invariants directly in each service's
-  database. 14 scenarios, 102 checks: 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 15, 17 and 18. The last full
-  run of the first 13 passed 92 of 93; the failure (SMS sent in a burst at a clock-second boundary, see
-  below) was fixed and scenario 13 passed again; scenario 15 was added afterwards and passed.
+  database. 15 scenarios, 107 checks (1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13, 14, 15, 17, 18; 8 and 16 are
+  covered inside 7, 10 and 15): **all 107 passed in one run on a freshly created stack** with
+  `--seed demo --size 2000`. Earlier full runs found the issues listed under "Use of AI", which were
+  fixed before this run.
 - **Load test** (`src/loadtest/results.ts`): closed-loop virtual users against result lookups; reports
   throughput, status counts and p50/p95/p99 latency. Numbers are in [operations.md](operations.md).
 

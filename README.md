@@ -157,6 +157,17 @@ secrets (never committed), and starts `docker-compose.yml` + `docker-compose.dep
 publishes only the portal/API (port 80) and the checkout simulator (4100); databases, broker, cache and
 object store stay on the internal network.
 
+Demo data (once, on a fresh deployment; works locally too):
+
+```bash
+docker compose run --rm tools node --import tsx src/scenarios/demo.ts
+```
+
+It registers a demo candidate (phone `9000000001`; log in with the OTP shown on screen) who has a
+confirmed application, an admit card and a published result, takes 2,000 more candidates through the
+whole cycle, and leaves 30 paid objections on one question for the Board to decide. Departments
+(`dept1`) have no screen: they receive signed deliveries (see docs/events.md).
+
 ## Live deployment and video
 
 - Live URL: _to be added_
